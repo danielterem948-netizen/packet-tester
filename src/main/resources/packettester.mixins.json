@@ -1,0 +1,7 @@
+{
+  "required": true,
+  "package": "dev.itzzzdaniel.packettester.mixin",
+  "compatibilityLevel": "JAVA_21",
+  "client": ["PacketListenerMixin"],
+  "injectors": { "defaultRequire": 1 }
+}
