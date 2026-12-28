@@ -39,6 +39,8 @@ public final class Store {
         for (Module m : Modules.ALL) {
             try {
                 m.key = Integer.parseInt(p.getProperty(m.name + ".key", "-1"));
+                String extra = p.getProperty(m.name + ".extra");
+                if (extra != null) m.load(extra);
                 for (Module.Slider s : m.sliders) {
                     s.set(Double.parseDouble(p.getProperty(m.name + "." + s.name, String.valueOf(s.value))));
                 }
@@ -52,6 +54,7 @@ public final class Store {
         Properties p = new Properties();
         for (Module m : Modules.ALL) {
             p.setProperty(m.name + ".key", String.valueOf(m.key));
+            if (m.save() != null) p.setProperty(m.name + ".extra", m.save());
             for (Module.Slider s : m.sliders) p.setProperty(m.name + "." + s.name, String.valueOf(s.value));
         }
         try (Writer out = Files.newBufferedWriter(dir().resolve("settings.properties"))) {

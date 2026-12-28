@@ -60,6 +60,56 @@ public final class Boxes {
                 (float) (to.x - b.x), (float) (to.y - b.y), (float) (to.z - b.z));
     }
 
+    /** Just the letters the chunk markers need: 4 wide, 5 tall, one number per row. */
+    private static int[] letter(char c) {
+        return switch (c) {
+            case 'L' -> new int[] {0b1000, 0b1000, 0b1000, 0b1000, 0b1111};
+            case 'O' -> new int[] {0b0110, 0b1001, 0b1001, 0b1001, 0b0110};
+            case 'A' -> new int[] {0b0110, 0b1001, 0b1111, 0b1001, 0b1001};
+            case 'D' -> new int[] {0b1110, 0b1001, 0b1001, 0b1001, 0b1110};
+            case 'E' -> new int[] {0b1111, 0b1000, 0b1110, 0b1000, 0b1111};
+            case 'N' -> new int[] {0b1001, 0b1101, 0b1011, 0b1001, 0b1001};
+            case 'T' -> new int[] {0b1110, 0b0100, 0b0100, 0b0100, 0b0100};
+            case '?' -> new int[] {0b1110, 0b0010, 0b0100, 0b0000, 0b0100};
+            default -> new int[5];
+        };
+    }
+
+    /** A small sign that always faces you. */
+    public void sign(Vec3 spot, String text, int rgb, double size) {
+        var view = Minecraft.getInstance().gameRenderer.getMainCamera();
+        Vec3 right = Vec3.directionFromRotation(0, view.yRot() + 90);
+        Vec3 up = Vec3.directionFromRotation(view.xRot() - 90, view.yRot());
+        Vec3 base = spot.subtract(camera);
+        double pixel = Math.max(0.04, base.length() * 0.0022) * size;
+        double half = (text.length() * 5 - 1) / 2.0;
+        rect(base, right, up, -half - 3, -3, half + 3, 8, pixel, 0xE00D1117);
+        rect(base, right, up, -half - 3, -4, half + 3, -3, pixel, 0xFF000000 | rgb);
+        for (int i = 0; i < text.length(); i++) {
+            int[] rows = letter(text.charAt(i));
+            for (int row = 0; row < 5; row++) {
+                for (int col = 0; col < 4; col++) {
+                    if ((rows[row] >> (3 - col) & 1) == 0) continue;
+                    double px = i * 5 + col - half;
+                    rect(base, right, up, px, 4 - row, px + 1, 5 - row, pixel, 0xFF000000 | rgb);
+                }
+            }
+        }
+    }
+
+    private void rect(Vec3 base, Vec3 right, Vec3 up, double x1, double y1, double x2, double y2, double pixel,
+            int color) {
+        Vec3 low = base.add(up.scale(y1 * pixel));
+        Vec3 high = base.add(up.scale(y2 * pixel));
+        Vec3 a = right.scale(x1 * pixel);
+        Vec3 b = right.scale(x2 * pixel);
+        quad(color,
+                (float) (low.x + a.x), (float) (low.y + a.y), (float) (low.z + a.z),
+                (float) (low.x + b.x), (float) (low.y + b.y), (float) (low.z + b.z),
+                (float) (high.x + b.x), (float) (high.y + b.y), (float) (high.z + b.z),
+                (float) (high.x + a.x), (float) (high.y + a.y), (float) (high.z + a.z));
+    }
+
     /** Pixel hearts as {row, first column, column after the last}. */
     private static final int[][] HEART_EDGE = {{0, 2, 4}, {0, 5, 7}, {1, 1, 8}, {2, 0, 9}, {3, 0, 9}, {4, 1, 8},
             {5, 2, 7}, {6, 3, 6}, {7, 4, 5}};

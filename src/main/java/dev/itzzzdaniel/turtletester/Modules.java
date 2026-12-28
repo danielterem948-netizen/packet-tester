@@ -701,7 +701,7 @@ public final class Modules {
         }
     }
 
-    static final class ColorEsp extends Esp {
+    static class ColorEsp extends Esp {
         final Slider color;
 
         ColorEsp(String name, String help, int hue) {
@@ -881,9 +881,62 @@ public final class Modules {
         }
     }
 
-    static final class Info extends Module {
-        Info(String name, String help) {
-            super(name, ANTIFREECAM, help);
+    static final class ChunkLoaded extends Module {
+        private final Slider markers = toggle("Chunk markers", true);
+        private final Slider borders = toggle("Chunk borders", true);
+        private final Slider loaded = toggle("Show loaded", true);
+        private final Slider notLoaded = toggle("Show not loaded", true);
+        private final Slider unknown = toggle("Show can't tell", false);
+        private final Slider range = slider("Range (chunks)", 5, 1, 12, 1);
+        private final Slider height = slider("Height", 0, -20, 40, 1);
+        private final Slider size = slider("Marker size", 1, 0.5, 3, 0.1);
+
+        ChunkLoaded() {
+            super("Chunk Loaded", ANTIFREECAM, "Shows which chunks someone was in before you.");
+        }
+
+        boolean drawsMarkers() {
+            return active() && (markers.on() || borders.on());
+        }
+
+        void draw(Boxes boxes) {
+            // Goes by the camera, so it works in freecam too.
+            Vec3 view = MC.gameRenderer.getMainCamera().position();
+            int cx = Mth.floor(view.x) >> 4;
+            int cz = Mth.floor(view.z) >> 4;
+            int far = range.asInt();
+            double y = view.y - 1.6 + height.value;
+            for (int pass = 0; pass < 2; pass++) {
+                for (int x = cx - far; x <= cx + far; x++) {
+                    for (int z = cz - far; z <= cz + far; z++) {
+                        if (!MC.level.hasChunk(x, z)) continue;
+                        ChunkAge.Age age = ChunkAge.of(MC.level, MC.level.getChunk(x, z));
+                        boolean show = switch (age) {
+                            case BEFORE -> loaded.on();
+                            case FIRST -> notLoaded.on();
+                            case UNKNOWN -> unknown.on();
+                        };
+                        if (!show) continue;
+                        int rgb = switch (age) {
+                            case BEFORE -> 0x35D07F;
+                            case FIRST -> 0xF05A5A;
+                            case UNKNOWN -> 0xE8B931;
+                        };
+                        // Borders first, then signs, so the lines don't cover the words.
+                        if (pass == 0 && borders.on()) {
+                            boxes.box(new AABB(x * 16 + 0.3, y, z * 16 + 0.3, x * 16 + 15.7, y + 0.02, z * 16 + 15.7),
+                                    rgb, false);
+                        } else if (pass == 1 && markers.on()) {
+                            String text = switch (age) {
+                                case BEFORE -> "LOADED";
+                                case FIRST -> "NOT LOADED";
+                                case UNKNOWN -> "?";
+                            };
+                            boxes.sign(new Vec3(x * 16 + 8, y + 1, z * 16 + 8), text, rgb, size.value);
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -933,6 +986,7 @@ public final class Modules {
     private static final ColorEsp MOB_ESP = add(new ColorEsp("Mob ESP", "Shows mobs through walls.", 35));
     private static final ColorEsp ITEM_ESP = add(new ColorEsp("Item ESP", "Shows dropped items through walls.", 55));
     private static final StorageEsp STORAGE_ESP = add(new StorageEsp());
+    private static final BlockEsp BLOCK_ESP = add(new BlockEsp());
 
     static {
         add(new Fullbright());
@@ -944,8 +998,7 @@ public final class Modules {
     public static final Finder FINDER = add(new Finder());
     private static final Esp FOUND_BOXES =
             add(new Esp("Found Player Boxes", ANTIFREECAM, "Boxes everyone on the list. Needs Player Finder on."));
-    public static final Module CHUNK_LOADED =
-            add(new Info("Chunk Loaded", "Shows if someone was in this chunk before you."));
+    static final ChunkLoaded CHUNK_LOADED = add(new ChunkLoaded());
 
     // ------------------------------------------------------------------ hooks
 
@@ -982,7 +1035,8 @@ public final class Modules {
 
     static boolean anyBoxes() {
         return PLAYER_ESP.active() || MOB_ESP.active() || ITEM_ESP.active() || STORAGE_ESP.active()
-                || FOUND_BOXES.active() || HEALTH_HEARTS.active();
+                || FOUND_BOXES.active() || HEALTH_HEARTS.active()
+                || BLOCK_ESP.active() || CHUNK_LOADED.drawsMarkers();
     }
 
     static void drawBoxes(Boxes boxes, float partialTicks) {
@@ -1008,6 +1062,8 @@ public final class Modules {
                 }
             }
         }
+        if (CHUNK_LOADED.drawsMarkers()) CHUNK_LOADED.draw(boxes);
+        if (BLOCK_ESP.active()) BLOCK_ESP.drawAll(boxes);
         if (FOUND_BOXES.active()) {
             for (PlayerFinder.Found f : PlayerFinder.results()) {
                 AABB spot = new AABB(f.x(), f.y(), f.z(), f.x() + 1, f.y() + 2, f.z() + 1);

@@ -20,6 +20,7 @@ public class MenuScreen extends Screen {
     private static final int KEY_ROW = 14;
     private static final int SLIDER_ROW = 22;
     private static final int SWITCH_ROW = 14;
+    private static final int BUTTON_ROW = 19;
 
     /** Kept between openings so your panels stay where you put them. */
     private static final int[] PX = new int[TITLES.length];
@@ -61,7 +62,7 @@ public class MenuScreen extends Screen {
 
     private static int heightOf(Module m) {
         if (!OPEN.contains(m)) return ROW;
-        int h = ROW + KEY_ROW + 3;
+        int h = ROW + KEY_ROW + 3 + (m.buttonText() != null ? BUTTON_ROW : 0);
         for (Module.Slider s : m.sliders) h += heightOf(s);
         return h;
     }
@@ -145,6 +146,12 @@ public class MenuScreen extends Screen {
         g.drawString(this.font, this.font.plainSubstrByWidth(key, panelW - 14), x + 8, y + 3,
                 binding == m ? TurtleTester.GREEN : TurtleTester.DIM, false);
         y += KEY_ROW;
+        if (m.buttonText() != null) {
+            round(g, x + 6, y + 2, x + panelW - 6, y + 16, 0xFF25533F);
+            g.drawString(this.font, this.font.plainSubstrByWidth(m.buttonText(), panelW - 18), x + 10, y + 5,
+                    TurtleTester.TEXT, false);
+            y += BUTTON_ROW;
+        }
         for (Module.Slider s : m.sliders) {
             if (s.isSwitch()) {
                 g.drawString(this.font, this.font.plainSubstrByWidth(s.name, panelW - 34), x + 8, y + 3,
@@ -219,6 +226,13 @@ public class MenuScreen extends Screen {
     }
 
     private void clickSetting(Module m, int y, int x, double mx, double my) {
+        if (m.buttonText() != null) {
+            if (my < y + BUTTON_ROW) {
+                m.pressButton();
+                return;
+            }
+            y += BUTTON_ROW;
+        }
         for (Module.Slider s : m.sliders) {
             if (my >= y && my < y + heightOf(s)) {
                 if (s.isSwitch()) {

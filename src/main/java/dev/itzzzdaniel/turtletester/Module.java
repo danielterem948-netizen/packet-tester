@@ -40,7 +40,11 @@ public class Module {
 
         /** Turns a color slider (0 to 360 around the rainbow) into RGB. */
         public int rgb() {
-            double h = value / 60;
+            return rainbow(value);
+        }
+
+        static int rainbow(double hue) {
+            double h = hue / 60;
             int rgb = 0;
             for (int offset : new int[] {5, 3, 1}) {
                 double k = (offset + h) % 6;
@@ -98,6 +102,20 @@ public class Module {
         if (on) onEnable();
         else onDisable();
     }
+
+    /** Anything to save besides the sliders. Null means nothing. */
+    public String save() {
+        return null;
+    }
+
+    public void load(String saved) {}
+
+    /** A button in the settings that opens something. Null means no button. */
+    public String buttonText() {
+        return null;
+    }
+
+    public void pressButton() {}
 
     protected void onEnable() {}
 
