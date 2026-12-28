@@ -1,7 +1,5 @@
 package dev.itzzzdaniel.turtletester;
 
-import java.util.HashSet;
-import java.util.Set;
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.util.Mth;
@@ -21,16 +19,15 @@ import net.minecraft.world.phys.Vec3;
 public final class AutoFirework extends Module {
     private static final int OFFHAND = 40;
     private static final int DECIDE_EVERY = 10;
-    /** How many chunks to each side of your path count as already checked. */
-    private static final int SEEN_WIDTH = 2;
 
     private final Slider wait = slider("Wait longer (ticks)", 0, 0, 40, 1);
     private final Slider refill = toggle("Refill from inventory", true);
     private final Slider refillSlot = slider("Refill slot", 9, 1, 9, 1);
     private final Slider noStars = toggle("Skip exploding ones", true);
     private final Slider follow = toggle("Follow loaded chunks", false);
+    private final Slider checkBases = toggle("Fly to maybe bases", true);
     private final Slider height = slider("Fly at Y", 180, 80, 310, 5);
-    private final Slider turnSpeed = slider("Turn speed", 4, 1, 15, 1);
+    private final Slider turnSpeed = slider("Turn speed (deg/s)", 40, 15, 120, 5);
     private final Slider lowElytra = slider("Elytra is low at", 30, 5, 200, 5);
     private final Slider leaveWhenOut = toggle("Leave when it runs out", true);
 
@@ -42,9 +39,15 @@ public final class AutoFirework extends Module {
     private boolean out;
     private int sinceWarning;
 
-    private final Set<Long> visited = new HashSet<>();
-    private Object visitedIn;
+    private final Pilot pilot = new Pilot();
+    /** The server and dimension the path belongs to. */
+    private String place;
+    private int sinceSave;
+    private int chasing;
     private float heading;
+    private float pitch;
+    private double yawSpeed, pitchSpeed;
+    private long lastFrame;
     private boolean steering;
     private int sinceDecision;
 
@@ -58,7 +61,6 @@ public final class AutoFirework extends Module {
 
     @Override
     protected void onEnable() {
-        visited.clear();
         reset();
     }
 
@@ -67,6 +69,8 @@ public final class AutoFirework extends Module {
         Minecraft mc = Minecraft.getInstance();
         if (swapBack >= 0 && mc.player != null) mc.player.getInventory().setSelectedSlot(swapBack);
         swapBack = -1;
+        steering = false;
+        savePath();
     }
 
     private void reset() {
@@ -217,10 +221,6 @@ public final class AutoFirework extends Module {
 
     // --------------------------------------------------------------- steering
 
-    private static long id(int cx, int cz) {
-        return (long) cx << 32 | (cz & 0xFFFFFFFFL);
-    }
-
     private boolean loadedAhead(Minecraft mc) {
         Vec3 way = Vec3.directionFromRotation(0, mc.player.getYRot());
         for (int d = 16; d <= 48; d += 16) {
@@ -230,32 +230,44 @@ public final class AutoFirework extends Module {
         return true;
     }
 
+    private static int view(Minecraft mc) {
+        return Math.max(4, Math.min(10, mc.options.getEffectiveRenderDistance() - 1));
+    }
+
     private void steer(Minecraft mc) {
-        if (visitedIn != mc.level.dimension()) {
-            visited.clear();
-            visitedIn = mc.level.dimension();
+        int view = view(mc);
+        String here = Guard.place();
+        if (!here.equals(place)) {
+            savePath();
+            place = here;
+            pilot.restore(Store.loadPath(place), view);
         }
         if (!steering) {
             steering = true;
             heading = mc.player.getYRot();
             sinceDecision = DECIDE_EVERY;
+            yawSpeed = 0;
+            pitchSpeed = 0;
         }
-        int cx = mc.player.chunkPosition().x;
-        int cz = mc.player.chunkPosition().z;
-        if (++sinceDecision >= DECIDE_EVERY) {
+        pilot.fly(mc.player.chunkPosition().x, mc.player.chunkPosition().z, view);
+        BaseFinder.Base maybe = checkBases.on() && Modules.BASE_FINDER.active()
+                ? Modules.BASE_FINDER.toCheck(mc.player.getX(), mc.player.getZ()) : null;
+        if (maybe != null) {
+            // Base Finder decides once we're over it, and then this goes back to the trail.
+            heading = (float) (Math.toDegrees(Math.atan2(maybe.z() - mc.player.getZ(), maybe.x() - mc.player.getX())) - 90);
             sinceDecision = 0;
-            heading = decide(mc, cx, cz);
+            if (++chasing > 600) {
+                Modules.BASE_FINDER.skip(maybe);
+                chasing = 0;
+            }
+        } else if (++sinceDecision >= DECIDE_EVERY) {
+            chasing = 0;
+            sinceDecision = 0;
+            heading = pilot.decide((x, z) -> ChunkAge.lookup(mc.level, x, z), mc.player.getX(), mc.player.getZ(),
+                    heading, view);
         }
-        // After deciding, so the chunks around you don't count against going forward.
-        for (int x = -SEEN_WIDTH; x <= SEEN_WIDTH; x++) {
-            for (int z = -SEEN_WIDTH; z <= SEEN_WIDTH; z++) visited.add(id(cx + x, cz + z));
-        }
+        if (++sinceSave >= 1200) savePath();
 
-        float turn = Mth.wrapDegrees(heading - mc.player.getYRot());
-        float most = (float) turnSpeed.value;
-        mc.player.setYRot(mc.player.getYRot() + Mth.clamp(turn, -most, most));
-
-        float pitch;
         if (out) {
             // No rockets left, so glide down gently instead of climbing and stalling.
             pitch = 5;
@@ -263,7 +275,46 @@ public final class AutoFirework extends Module {
             pitch = Mth.clamp((float) ((mc.player.getY() - height.value) * 0.6), -35, 12);
             if (wallAhead(mc)) pitch = -50;
         }
-        mc.player.setXRot(mc.player.getXRot() + Mth.clamp(pitch - mc.player.getXRot(), -4, 4));
+    }
+
+    /** Runs every frame, so the view turns as smoothly as it does with a mouse. */
+    void frame() {
+        long now = System.nanoTime();
+        double seconds = Math.min(0.05, (now - lastFrame) / 1.0E9);
+        lastFrame = now;
+        Minecraft mc = Minecraft.getInstance();
+        if (!steering || !follows() || mc.isPaused() || !mc.player.isFallFlying()) return;
+        // Speeds up, then slows down as it gets close, instead of turning at one speed and stopping dead.
+        double yawLeft = Mth.wrapDegrees(heading - mc.player.getYRot());
+        double pitchLeft = pitch - mc.player.getXRot();
+        double most = turnSpeed.value;
+        yawSpeed = ease(yawSpeed, yawLeft, 1.8, most, seconds);
+        pitchSpeed = ease(pitchSpeed, pitchLeft, 2.5, Math.max(most, 40), seconds);
+        // The game turns mouse movement into degrees by multiplying by 0.15.
+        mc.player.turn(yawSpeed * seconds / 0.15, pitchSpeed * seconds / 0.15);
+    }
+
+    private static double ease(double speed, double left, double quickness, double most, double seconds) {
+        speed += (quickness * quickness * left - 2 * quickness * speed) * seconds;
+        return Math.max(-most, Math.min(most, speed));
+    }
+
+    // -------------------------------------------------------- where you've been
+
+    private void savePath() {
+        sinceSave = 0;
+        if (place != null) Store.savePath(place, pilot.flown());
+    }
+
+    @Override
+    public String buttonText() {
+        return pilot.flown().isEmpty() ? null : "Forget my path";
+    }
+
+    @Override
+    public void pressButton() {
+        pilot.clear();
+        savePath();
     }
 
     private static boolean wallAhead(Minecraft mc) {
@@ -275,53 +326,5 @@ public final class AutoFirework extends Module {
             if (hit.getType() == HitResult.Type.BLOCK) return true;
         }
         return false;
-    }
-
-    /** Looks in every direction and picks the one with the most loaded chunks you haven't been to. */
-    private float decide(Minecraft mc, int cx, int cz) {
-        int far = Math.max(4, Math.min(12, mc.options.getEffectiveRenderDistance() - 1));
-        double x = mc.player.getX();
-        double z = mc.player.getZ();
-        float best = heading;
-        double bestScore = Double.NEGATIVE_INFINITY;
-        int bestTrail = 0;
-        for (int step = 0; step < 36; step++) {
-            float yaw = heading + step * 10;
-            Vec3 way = Vec3.directionFromRotation(0, yaw);
-            double score = 0;
-            int trail = 0;
-            for (int d = 1; d <= far; d++) {
-                int tx = Mth.floor(x + way.x * 16 * d) >> 4;
-                int tz = Mth.floor(z + way.z * 16 * d) >> 4;
-                // Close chunks matter more, since they're where you'd be next.
-                double weight = 1 - d / (far * 2.0);
-                boolean mine = visited.contains(id(tx, tz));
-                if (mine && Math.max(Math.abs(tx - cx), Math.abs(tz - cz)) > SEEN_WIDTH) {
-                    score -= weight;
-                    continue;
-                }
-                ChunkAge.Age age = ChunkAge.lookup(mc.level, tx, tz);
-                if (age == ChunkAge.Age.BEFORE) {
-                    score += weight;
-                    if (!mine) trail++;
-                } else if (age == ChunkAge.Age.FIRST) {
-                    score -= weight * 0.6;
-                }
-            }
-            // Going straight is better than zigzagging when two ways are about the same.
-            score -= Math.abs(Mth.wrapDegrees(yaw - heading)) / 180 * 2;
-            if (score > bestScore) {
-                bestScore = score;
-                best = yaw;
-                bestTrail = trail;
-            }
-        }
-        if (bestTrail > 0) return best;
-        // Dead end. Head back to the closest loaded chunk that hasn't been checked, or just keep going.
-        long next = ChunkAge.closestLoaded(mc.level, cx, cz, visited);
-        if (next == ChunkAge.NOWHERE) return heading;
-        double dx = ((int) (next >> 32)) * 16 + 8 - x;
-        double dz = ((int) next) * 16 + 8 - z;
-        return (float) (Math.toDegrees(Math.atan2(dz, dx)) - 90);
     }
 }

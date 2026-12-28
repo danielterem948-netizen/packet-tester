@@ -1055,6 +1055,11 @@ public final class Modules {
         }
     }
 
+    /** Runs every frame. */
+    public static void frame() {
+        if (MC.player != null && MC.level != null) AUTO_FIREWORK.frame();
+    }
+
     static void allOff() {
         for (Module m : ALL) m.setEnabled(false);
         swapBack = -1;

@@ -34,6 +34,9 @@ public class MenuScreen extends Screen {
     private Module.Slider sliding;
     private int slidingX;
     private int moving = -1;
+    private int mouseAtX, mouseAtY;
+    /** Full name of the setting under the mouse, since long ones get cut off. */
+    private String settingName;
     private double grabX, grabY;
 
     public MenuScreen() {
@@ -99,16 +102,19 @@ public class MenuScreen extends Screen {
     @Override
     public void render(GuiGraphics g, int mouseX, int mouseY, float delta) {
         super.render(g, mouseX, mouseY, delta);
+        mouseAtX = mouseX;
+        mouseAtY = mouseY;
+        settingName = null;
         Module hovered = null;
         for (int p = 0; p < TITLES.length; p++) {
             Module m = drawPanel(g, p, mouseX, mouseY);
             if (m != null) hovered = m;
         }
-        String help = hovered != null ? hovered.help : "Left click: on/off    Right click: settings    Drag the titles to move them";
+        String help = hovered != null ? hovered.help : settingName != null ? settingName : "Left click: on/off    Right click: settings    Drag the titles to move them";
         int w = this.font.width(help) + 14;
         int x = (this.width - w) / 2;
         round(g, x, this.height - 20, x + w, this.height - 5, 0xF00D1117);
-        g.drawString(this.font, help, x + 7, this.height - 16, hovered != null ? TurtleTester.TEXT : TurtleTester.DIM, false);
+        g.drawString(this.font, help, x + 7, this.height - 16, hovered != null || settingName != null ? TurtleTester.TEXT : TurtleTester.DIM, false);
     }
 
     private Module drawPanel(GuiGraphics g, int p, int mouseX, int mouseY) {
@@ -153,6 +159,7 @@ public class MenuScreen extends Screen {
             y += BUTTON_ROW;
         }
         for (Module.Slider s : m.sliders) {
+            if (over(mouseAtX, mouseAtY, x, y, panelW, heightOf(s))) settingName = s.name;
             if (s.isSwitch()) {
                 g.drawString(this.font, this.font.plainSubstrByWidth(s.name, panelW - 34), x + 8, y + 3,
                         s.on() ? TurtleTester.TEXT : TurtleTester.DIM, false);

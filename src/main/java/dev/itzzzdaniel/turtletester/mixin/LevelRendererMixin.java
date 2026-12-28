@@ -4,6 +4,7 @@ import com.mojang.blaze3d.buffers.GpuBufferSlice;
 import com.mojang.blaze3d.resource.GraphicsResourceAllocator;
 import com.mojang.blaze3d.vertex.PoseStack;
 import dev.itzzzdaniel.turtletester.Boxes;
+import dev.itzzzdaniel.turtletester.Modules;
 import net.minecraft.client.Camera;
 import net.minecraft.client.DeltaTracker;
 import net.minecraft.client.renderer.LevelRenderer;
@@ -21,6 +22,7 @@ public abstract class LevelRendererMixin {
     private void turtletester$boxes(GraphicsResourceAllocator allocator, DeltaTracker delta, boolean outline,
             Camera camera, Matrix4f view, Matrix4f projection, Matrix4f culling, GpuBufferSlice fog,
             Vector4f fogColor, boolean sky, CallbackInfo ci) {
+        Modules.frame();
         PoseStack matrices = new PoseStack();
         matrices.mulPose(view);
         Boxes.render(matrices, delta.getGameTimeDeltaPartialTick(false));

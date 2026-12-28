@@ -50,6 +50,7 @@ public final class BaseFinder extends Modules.Esp {
 
     private static final int CHUNKS_PER_TICK = 8;
     private static final int SAME_BASE = 64;
+    static final int CLOSE = 72;
 
     private static final Map<Block, Double> PLACED = Map.of(
             Blocks.CRAFTING_TABLE, 1.0, Blocks.ANVIL, 2.0, Blocks.RESPAWN_ANCHOR, 3.0,
@@ -67,6 +68,10 @@ public final class BaseFinder extends Modules.Esp {
     private final List<Base> bases = new ArrayList<>();
     private final List<Saved> saved = new ArrayList<>();
     private boolean tellMe;
+    /** What the last look found, before it was mixed with older finds. */
+    private List<Base> current = List.of();
+    private final List<Base> skipped = new ArrayList<>();
+    private int closeFor;
     private ClientLevel scannedLevel;
     private int cursor;
 
@@ -98,6 +103,7 @@ public final class BaseFinder extends Modules.Esp {
     public void pressButton() {
         saved.clear();
         bases.clear();
+        skipped.clear();
     }
 
     @Override
@@ -137,6 +143,8 @@ public final class BaseFinder extends Modules.Esp {
         if (scannedLevel != mc.level) {
             byChunk.clear();
             bases.clear();
+            skipped.clear();
+            current = List.of();
             String here = Guard.place();
             for (Saved s : saved) if (s.place.equals(here)) bases.add(s.base);
             scannedLevel = mc.level;
@@ -247,7 +255,8 @@ public final class BaseFinder extends Modules.Esp {
             int bx = (int) Math.round(x / spots);
             int bz = (int) Math.round(z / spots);
             if (Math.abs(bx) < spawn.value && Math.abs(bz) < spawn.value) continue;
-            found.add(new Base(bx, (int) Math.round(y / spots), bz, points, points >= needed.value * 2, words(things)));
+            found.add(new Base(bx, (int) Math.round(y / spots), bz, points,
+                    points >= needed.value * 2 || obvious(things), words(things)));
         }
         found.sort(Comparator.comparingDouble(Base::points).reversed());
         List<Base> kept = new ArrayList<>();
@@ -256,19 +265,32 @@ public final class BaseFinder extends Modules.Esp {
             for (Base k : kept) repeat |= k.distanceSquared(b.x, b.z) < SAME_BASE * SAME_BASE;
             if (!repeat) kept.add(b);
         }
+        current = kept;
         for (Base b : kept) remember(mc, b);
+        checkClose(mc);
         bases.sort(Comparator.comparingDouble(b -> b.distanceSquared(mc.player.getX(), mc.player.getZ())));
     }
 
     private void remember(Minecraft mc, Base b) {
         for (int i = 0; i < bases.size(); i++) {
             Base old = bases.get(i);
-            if (old.distanceSquared(b.x, b.z) >= SAME_BASE * SAME_BASE) continue;
+            if (!same(old, b)) continue;
             // Same base, seen better now that more of it has loaded.
-            if (b.points > old.points) bases.set(i, b);
+            if (b.points > old.points || (b.sure && !old.sure)) {
+                bases.set(i, old.sure && !b.sure ? new Base(b.x, b.y, b.z, b.points, true, b.what) : b);
+                if (b.sure && !old.sure) found(mc, b);
+            }
             return;
         }
         bases.add(b);
+        found(mc, b);
+    }
+
+    private static boolean same(Base a, Base b) {
+        return a.distanceSquared(b.x, b.z) < SAME_BASE * SAME_BASE;
+    }
+
+    private void found(Minecraft mc, Base b) {
         // In chat, so you can scroll back to the coords later.
         mc.player.displayClientMessage(Component.literal((b.sure ? "[Base] " : "[Maybe a base] ")
                 + b.x + ", " + b.y + ", " + b.z + ": " + b.what), false);
@@ -282,6 +304,55 @@ public final class BaseFinder extends Modules.Esp {
             Modules.leave((b.sure ? "Found a base at " : "Maybe found a base at ") + b.x + ", " + b.y + ", " + b.z
                     + ": " + b.what);
         }
+    }
+
+    /** The closest "maybe" worth flying over to, or null. */
+    Base toCheck(double x, double z) {
+        Base best = null;
+        double bestDistance = 400 * 400;
+        for (Base b : bases) {
+            double distance = b.distanceSquared(x, z);
+            if (b.sure || distance >= bestDistance || skipped.stream().anyMatch(s -> same(s, b))) continue;
+            best = b;
+            bestDistance = distance;
+        }
+        return best;
+    }
+
+    /** Couldn't get there, so stop trying. */
+    void skip(Base b) {
+        skipped.add(b);
+    }
+
+    /** Once you're right by a maybe and everything there has loaded, it can decide for real. */
+    private void checkClose(Minecraft mc) {
+        Base b = toCheck(mc.player.getX(), mc.player.getZ());
+        if (b == null || b.distanceSquared(mc.player.getX(), mc.player.getZ()) > CLOSE * CLOSE) {
+            closeFor = 0;
+            return;
+        }
+        if (++closeFor < 2) return;
+        closeFor = 0;
+        for (Base now : current) {
+            if (!same(now, b)) continue;
+            Base sure = new Base(now.x, now.y, now.z, now.points, true, now.what);
+            bases.set(bases.indexOf(b), sure);
+            found(mc, sure);
+            return;
+        }
+        // Up close there isn't enough there, or it's a village or something.
+        bases.remove(b);
+        skipped.add(b);
+        Modules.say("Checked it, not a base");
+    }
+
+    /** Stuff people only really have at a base, next to a mix of other things. */
+    private static boolean obvious(Map<String, Integer> things) {
+        boolean special = things.containsKey("shulkers") || things.containsKey("ender chests")
+                || things.containsKey("beacons") || things.containsKey("enchanting tables")
+                || things.containsKey("spawners") || things.getOrDefault("hoppers", 0) >= 4
+                || things.getOrDefault("chests", 0) + things.getOrDefault("barrels", 0) >= 12;
+        return special && things.size() >= 3;
     }
 
     private static String words(Map<String, Integer> things) {

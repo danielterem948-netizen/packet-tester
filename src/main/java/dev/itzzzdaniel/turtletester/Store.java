@@ -8,6 +8,8 @@ import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
+import java.util.Collection;
 import java.util.List;
 import java.util.Properties;
 import net.fabricmc.loader.api.FabricLoader;
@@ -62,6 +64,32 @@ public final class Store {
         } catch (IOException ignored) {
             // Not worth crashing the game over.
         }
+    }
+
+    private static Path pathFile(String place) throws IOException {
+        return dir().resolve("flown-" + Integer.toHexString(place.hashCode()) + ".txt");
+    }
+
+    /** The chunks you flew through, one per line, so it still knows after you log back in. */
+    public static void savePath(String place, Collection<Long> chunks) {
+        List<String> lines = new ArrayList<>(chunks.size());
+        for (long c : chunks) lines.add(Long.toString(c));
+        try {
+            Files.write(pathFile(place), lines);
+        } catch (IOException ignored) {
+            // Not worth crashing the game over.
+        }
+    }
+
+    public static List<Long> loadPath(String place) {
+        List<Long> chunks = new ArrayList<>();
+        try {
+            Path file = pathFile(place);
+            if (Files.exists(file)) for (String line : Files.readAllLines(file)) chunks.add(Long.parseLong(line.trim()));
+        } catch (IOException | NumberFormatException ignored) {
+            // A broken file just means a shorter path.
+        }
+        return chunks;
     }
 
     public static void log(Module m, boolean on) {
