@@ -31,6 +31,8 @@ public class TurtleTester implements ClientModInitializer {
     static final int DIM = 0xFF8A97A8;
 
     private static KeyMapping menuKey;
+    /** Ticks left where we make sure our menu is the one that ends up on screen. */
+    private static int keepOnTop;
     private static final Set<Integer> HELD = new HashSet<>();
 
     @Override
@@ -49,7 +51,32 @@ public class TurtleTester implements ClientModInitializer {
         HudElementRegistry.addLast(Identifier.parse("turtletester:hud"), (graphics, delta) -> hud(graphics));
     }
 
+    static boolean isMenuKey(int key) {
+        InputConstants.Key bound = KeyBindingHelper.getBoundKeyOf(menuKey);
+        return bound.getType() == InputConstants.Type.KEYSYM && bound.getValue() == key && key >= 32;
+    }
+
+    /** Returns true if we used this key press, so nobody else should get it. */
+    public static boolean takeKey(int action, int key) {
+        Minecraft mc = Minecraft.getInstance();
+        if (action == GLFW.GLFW_RELEASE || menuKey == null || !isMenuKey(key) || !Guard.allowedHere()) return false;
+        if (mc.screen == null && action == GLFW.GLFW_PRESS) {
+            mc.setScreen(new MenuScreen());
+            keepOnTop = 3;
+            return true;
+        }
+        // Holding the key down shouldn't close the menu again.
+        return mc.screen instanceof MenuScreen && action == GLFW.GLFW_REPEAT;
+    }
+
     private static void tick(Minecraft mc) {
+        if (keepOnTop > 0) {
+            keepOnTop--;
+            // Some launchers watch the keyboard themselves and open their menu anyway. Put ours back on top.
+            if (mc.screen != null && !(mc.screen instanceof MenuScreen) && Guard.allowedHere()) {
+                mc.setScreen(new MenuScreen());
+            }
+        }
         while (menuKey.consumeClick()) {
             if (mc.screen != null) continue;
             if (Guard.allowedHere()) mc.setScreen(new MenuScreen());

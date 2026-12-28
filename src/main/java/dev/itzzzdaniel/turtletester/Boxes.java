@@ -60,6 +60,58 @@ public final class Boxes {
                 (float) (to.x - b.x), (float) (to.y - b.y), (float) (to.z - b.z));
     }
 
+    /** Pixel hearts as {row, first column, column after the last}. */
+    private static final int[][] HEART_EDGE = {{0, 2, 4}, {0, 5, 7}, {1, 1, 8}, {2, 0, 9}, {3, 0, 9}, {4, 1, 8},
+            {5, 2, 7}, {6, 3, 6}, {7, 4, 5}};
+    private static final int[][] HEART_FILL = {{1, 2, 4}, {1, 5, 7}, {2, 1, 8}, {3, 1, 8}, {4, 2, 7}, {5, 3, 6},
+            {6, 4, 5}};
+    private static final int HEART_STEP = 8;
+    private static final int HEARTS_PER_ROW = 10;
+
+    /** Rows of hearts that always face you. The spot is the bottom middle of the lowest row. */
+    public void hearts(Vec3 spot, float health, float max, float extra, double size) {
+        var view = Minecraft.getInstance().gameRenderer.getMainCamera();
+        Vec3 right = Vec3.directionFromRotation(0, view.yRot() + 90);
+        Vec3 up = Vec3.directionFromRotation(view.xRot() - 90, view.yRot());
+        Vec3 base = spot.subtract(camera);
+        // Stops shrinking after a while so you can still read it from far away.
+        double pixel = Math.max(0.014, base.length() * 0.0016) * size;
+        int normal = Math.min(30, (int) Math.ceil(Math.max(max, health) / 2));
+        int gold = Math.min(10, (int) Math.ceil(extra / 2));
+        int total = normal + gold;
+        for (int i = 0; i < total; i++) {
+            int row = i / HEARTS_PER_ROW;
+            int inRow = Math.min(HEARTS_PER_ROW, total - row * HEARTS_PER_ROW);
+            double left = i % HEARTS_PER_ROW * HEART_STEP - (inRow * HEART_STEP + 1) / 2.0;
+            double bottom = row * 9;
+            float amount = i < normal ? health - i * 2 : extra - (i - normal) * 2;
+            heart(HEART_EDGE, base, right, up, left, bottom, pixel, 9, 0xFF14090C);
+            heart(HEART_FILL, base, right, up, left, bottom, pixel, 9, 0xFF45282C);
+            // Anything over one point fills the heart, like the normal health bar.
+            if (amount > 0) {
+                heart(HEART_FILL, base, right, up, left, bottom, pixel, amount > 1 ? 9 : 5,
+                        i < normal ? 0xFFFF2B2B : 0xFFFFC72B);
+            }
+        }
+    }
+
+    private void heart(int[][] runs, Vec3 base, Vec3 right, Vec3 up, double left, double bottom, double pixel,
+            int cut, int color) {
+        for (int[] run : runs) {
+            int end = Math.min(run[2], cut);
+            if (end <= run[1]) continue;
+            Vec3 low = base.add(up.scale((bottom + 7 - run[0]) * pixel));
+            Vec3 high = low.add(up.scale(pixel));
+            Vec3 a = right.scale((left + run[1]) * pixel);
+            Vec3 b = right.scale((left + end) * pixel);
+            quad(color,
+                    (float) (low.x + a.x), (float) (low.y + a.y), (float) (low.z + a.z),
+                    (float) (low.x + b.x), (float) (low.y + b.y), (float) (low.z + b.z),
+                    (float) (high.x + b.x), (float) (high.y + b.y), (float) (high.z + b.z),
+                    (float) (high.x + a.x), (float) (high.y + a.y), (float) (high.z + a.z));
+        }
+    }
+
     /** An outline made of thin bars, plus a light fill if you want it. */
     public void box(AABB world, int rgb, boolean filled) {
         AABB b = world.move(-camera.x, -camera.y, -camera.z);

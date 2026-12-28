@@ -734,6 +734,27 @@ public final class Modules {
         }
     }
 
+    static final class HealthHearts extends Module {
+        private final Slider size = slider("Size", 1, 0.5, 3, 0.1);
+        private final Slider range = slider("Range (blocks)", 64, 16, 256, 16);
+        private final Slider walls = toggle("Through walls", true);
+        private final Slider mobs = toggle("Mobs too", false);
+
+        HealthHearts() {
+            super("Health Above Head", RENDER, "Shows players' health in hearts above their head.");
+        }
+
+        void draw(Boxes boxes, LivingEntity e, float partialTicks) {
+            if (!(e instanceof Player) && !mobs.on()) return;
+            if (e.getHealth() <= 0 || e.isInvisible()) return;
+            if (!walls.on() && !MC.player.hasLineOfSight(e)) return;
+            // High enough to sit above the name tag.
+            Vec3 spot = e.getPosition(partialTicks).add(0, e.getBbHeight() + 0.85, 0);
+            if (spot.distanceTo(MC.gameRenderer.getMainCamera().position()) > range.value) return;
+            boxes.hearts(spot, e.getHealth(), e.getMaxHealth(), e.getAbsorptionAmount(), size.value);
+        }
+    }
+
     static final class TargetHud extends Module {
         private final Slider playersOnly = toggle("Players only", false);
 
@@ -772,7 +793,14 @@ public final class Modules {
 
     public static final class Freecam extends Module {
         private final Slider speed = slider("Speed", 1, 0.1, 5, 0.1);
+        private final Slider keepCrouch = toggle("Keep crouching", true);
+        private final Slider alwaysCrouch = toggle("Always crouch", false);
+        private final Slider keepMining = toggle("Keep mining", true);
+        private final Slider keepWalking = toggle("Keep walking", false);
         public float yaw, pitch;
+        /** What your body was doing when freecam came on. */
+        private boolean crouching, walking, mining;
+        private boolean shiftStillHeld;
         private Vec3 position = Vec3.ZERO;
         private Vec3 last = Vec3.ZERO;
         private boolean culling = true;
@@ -789,17 +817,37 @@ public final class Modules {
             pitch = MC.player.getXRot();
             culling = MC.smartCull;
             MC.smartCull = false;
+            crouching = MC.player.input.keyPresses.shift();
+            walking = MC.player.input.keyPresses.forward();
+            mining = MC.options.keyAttack.isDown() && keepMining.on();
+            shiftStillHeld = physicallyDown(MC.options.keyShift);
         }
 
         @Override
         protected void onDisable() {
             MC.smartCull = culling;
+            if (mining) MC.options.keyAttack.setDown(false);
+            mining = false;
+        }
+
+        public boolean bodyCrouches() {
+            return alwaysCrouch.on() || (crouching && keepCrouch.on());
+        }
+
+        public boolean bodyWalks() {
+            return walking && keepWalking.on();
         }
 
         @Override
         protected void onTick() {
             last = position;
-            position = position.add(move(yaw, speed.value));
+            Vec3 step = move(yaw, speed.value);
+            // The shift press that made you crouch shouldn't also sink the camera. Let go once to use it again.
+            if (!physicallyDown(MC.options.keyShift)) shiftStillHeld = false;
+            if (shiftStillHeld) step = new Vec3(step.x, Math.max(0, step.y), step.z);
+            position = position.add(step);
+            // Your body still looks where it did, so this mines the block in front of it.
+            if (mining && !inMenu()) MC.options.keyAttack.setDown(true);
         }
 
         public Vec3 position(float partialTicks) {
@@ -890,6 +938,7 @@ public final class Modules {
         add(new Fullbright());
     }
 
+    private static final HealthHearts HEALTH_HEARTS = add(new HealthHearts());
     static final TargetHud TARGET_HUD = add(new TargetHud());
     public static final Freecam FREECAM = add(new Freecam());
     public static final Finder FINDER = add(new Finder());
@@ -933,7 +982,7 @@ public final class Modules {
 
     static boolean anyBoxes() {
         return PLAYER_ESP.active() || MOB_ESP.active() || ITEM_ESP.active() || STORAGE_ESP.active()
-                || FOUND_BOXES.active();
+                || FOUND_BOXES.active() || HEALTH_HEARTS.active();
     }
 
     static void drawBoxes(Boxes boxes, float partialTicks) {
@@ -963,6 +1012,12 @@ public final class Modules {
             for (PlayerFinder.Found f : PlayerFinder.results()) {
                 AABB spot = new AABB(f.x(), f.y(), f.z(), f.x() + 1, f.y() + 2, f.z() + 1);
                 FOUND_BOXES.draw(boxes, f.known() ? spot : spot.inflate(2), f.known() ? 0xFF5555 : 0xFFD040);
+            }
+        }
+        // Last, so boxes don't cover the hearts.
+        if (HEALTH_HEARTS.active()) {
+            for (Entity e : MC.level.entitiesForRendering()) {
+                if (e != MC.player && e instanceof LivingEntity living) HEALTH_HEARTS.draw(boxes, living, partialTicks);
             }
         }
     }

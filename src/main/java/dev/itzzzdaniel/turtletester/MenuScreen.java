@@ -283,7 +283,7 @@ public class MenuScreen extends Screen {
             binding = null;
             return true;
         }
-        if (event.key() == GLFW.GLFW_KEY_RIGHT_SHIFT) {
+        if (TurtleTester.isMenuKey(event.key())) {
             onClose();
             return true;
         }
