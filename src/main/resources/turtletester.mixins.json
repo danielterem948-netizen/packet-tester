@@ -1,0 +1,10 @@
+{
+  "required": true,
+  "package": "dev.itzzzdaniel.turtletester.mixin",
+  "compatibilityLevel": "JAVA_21",
+  "client": [
+    "CameraMixin", "ClientPacketListenerMixin", "ConnectionMixin", "EntityMixin", "KeyboardInputMixin",
+    "LevelRendererMixin", "MouseHandlerMixin", "MultiPlayerGameModeMixin", "OptionInstanceAccessor", "PlayerMixin"
+  ],
+  "injectors": { "defaultRequire": 1 }
+}
