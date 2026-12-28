@@ -18,6 +18,7 @@ import net.minecraft.client.gui.components.PlayerFaceRenderer;
 import net.minecraft.core.BlockPos;
 import net.minecraft.resources.Identifier;
 import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.item.Items;
 import net.minecraft.world.phys.EntityHitResult;
 import org.lwjgl.glfw.GLFW;
 
@@ -33,6 +34,7 @@ public class TurtleTester implements ClientModInitializer {
     private static KeyMapping menuKey;
     /** Ticks left where we make sure our menu is the one that ends up on screen. */
     private static int keepOnTop;
+    private static boolean justJoined;
     private static final Set<Integer> HELD = new HashSet<>();
 
     @Override
@@ -43,10 +45,11 @@ public class TurtleTester implements ClientModInitializer {
         // Minecraft's options aren't ready yet at this point, so the modules load once the game has started.
         ClientLifecycleEvents.CLIENT_STARTED.register(mc -> Store.load());
         ClientTickEvents.END_CLIENT_TICK.register(TurtleTester::tick);
+        ClientPlayConnectionEvents.JOIN.register((handler, sender, mc) -> justJoined = true);
         ClientPlayConnectionEvents.DISCONNECT.register((handler, mc) -> mc.execute(Modules::allOff));
         ClientChunkEvents.CHUNK_LOAD.register((level, chunk) -> {
             // Checked right away, before anything in the chunk changes.
-            if (Modules.CHUNK_LOADED.active()) ChunkAge.of(level, chunk);
+            if (Modules.CHUNK_LOADED.active() || Modules.AUTO_FIREWORK.follows()) ChunkAge.of(level, chunk);
         });
         HudElementRegistry.addLast(Identifier.parse("turtletester:hud"), (graphics, delta) -> hud(graphics));
     }
@@ -83,6 +86,11 @@ public class TurtleTester implements ClientModInitializer {
             else Modules.say("Turtle Tester only works on TurtleSmp and in singleplayer");
         }
         if (mc.player == null) return;
+        // Waits a second so the message doesn't get lost in the join messages.
+        if (justJoined && mc.player.tickCount > 20 && mc.level != null) {
+            justJoined = false;
+            if (Guard.allowedHere()) Modules.BASE_FINDER.welcomeBack();
+        }
         if (mc.screen == null) keybinds(mc);
         Modules.tick();
     }
@@ -132,6 +140,17 @@ public class TurtleTester implements ClientModInitializer {
     /** The left side: was this chunk loaded before, and who has been found. */
     private static void side(GuiGraphics g, Minecraft mc) {
         int y = 4;
+        if (Modules.COORDS.active()) {
+            List<String> lines = Modules.COORDS.lines();
+            int w = 0;
+            for (String line : lines) w = Math.max(w, mc.font.width(line));
+            int h = lines.size() * 11 + 4;
+            MenuScreen.round(g, 4, y, 4 + w + 12, y + h, PANEL);
+            for (int i = 0; i < lines.size(); i++) {
+                g.drawString(mc.font, lines.get(i), 10, y + 4 + i * 11, i == 0 ? TEXT : DIM, false);
+            }
+            y += h + 4;
+        }
         if (Modules.CHUNK_LOADED.active()) {
             // The camera's chunk, so this follows you around in freecam.
             BlockPos camera = mc.gameRenderer.getMainCamera().blockPosition();
@@ -160,6 +179,16 @@ public class TurtleTester implements ClientModInitializer {
             g.drawString(mc.font, text, 18, y + 3, TEXT, false);
             y += 18;
         }
+        if (Modules.BASE_FINDER.active()) {
+            List<BaseFinder.Base> bases = Modules.BASE_FINDER.bases();
+            for (int i = 0; i < Math.min(3, bases.size()); i++) {
+                BaseFinder.Base b = bases.get(i);
+                card(g, mc, y, b.sure() ? "Base" : "Maybe a base", b.x(), b.z(),
+                        b.x() + ", " + b.y() + ", " + b.z() + "  " + b.what(), b.sure() ? RED : YELLOW);
+                g.renderItem(Items.CHEST.getDefaultInstance(), 9, y + 5);
+                y += 29;
+            }
+        }
         if (!Modules.FINDER.active()) return;
         List<PlayerFinder.Found> found = PlayerFinder.results();
         for (int i = 0; i < Math.min(8, found.size()); i++) {
@@ -170,19 +199,24 @@ public class TurtleTester implements ClientModInitializer {
     }
 
     private static void card(GuiGraphics g, Minecraft mc, PlayerFinder.Found f, int y) {
-        double dx = f.x() - mc.player.getX();
-        double dz = f.z() - mc.player.getZ();
-        String title = f.name() + "  " + Math.round(Math.sqrt(dx * dx + dz * dz)) + "m";
         String where = f.x() + ", " + f.y() + ", " + f.z() + (f.known() ? f.now() ? "" : "  (lost)" : "  " + f.how());
-        int w = 34 + Math.max(mc.font.width(title), mc.font.width(where));
-        MenuScreen.round(g, 4, y, 4 + w, y + 26, PANEL);
+        card(g, mc, y, f.name(), f.x(), f.z(), where, f.known() ? f.now() ? RED : DIM : YELLOW);
         if (f.known()) {
             PlayerFaceRenderer.draw(g, f.info().getSkin(), 9, y + 5, 16);
         } else {
             g.fill(9, y + 5, 25, y + 21, CARD);
             g.drawString(mc.font, "?", 15, y + 9, YELLOW, false);
         }
-        g.drawString(mc.font, title, 30, y + 4, f.known() ? f.now() ? RED : DIM : YELLOW, false);
-        g.drawString(mc.font, where, 30, y + 14, DIM, false);
+    }
+
+    /** The background and words. The icon goes on top at 9, y + 5. */
+    private static void card(GuiGraphics g, Minecraft mc, int y, String name, int x, int z, String below, int color) {
+        double dx = x - mc.player.getX();
+        double dz = z - mc.player.getZ();
+        String title = name + "  " + Math.round(Math.sqrt(dx * dx + dz * dz)) + "m";
+        int w = 34 + Math.max(mc.font.width(title), mc.font.width(below));
+        MenuScreen.round(g, 4, y, 4 + w, y + 26, PANEL);
+        g.drawString(mc.font, title, 30, y + 4, color, false);
+        g.drawString(mc.font, below, 30, y + 14, DIM, false);
     }
 }

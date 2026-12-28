@@ -33,6 +33,7 @@ import net.minecraft.world.inventory.ClickType;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
+import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.RespawnAnchorBlock;
 import net.minecraft.world.level.block.entity.BarrelBlockEntity;
@@ -144,6 +145,11 @@ public final class Modules {
 
     static void say(String text) {
         if (MC.player != null) MC.player.displayClientMessage(Component.literal(text), true);
+    }
+
+    /** Disconnects and shows why on the screen you get after. */
+    static void leave(String why) {
+        if (MC.getConnection() != null) MC.getConnection().getConnection().disconnect(Component.literal(why));
     }
 
     // ----------------------------------------------------------------- combat
@@ -572,9 +578,7 @@ public final class Modules {
         protected void onTick() {
             if (MC.player.getHealth() <= 0 || MC.player.getHealth() > health.value) return;
             setEnabled(false);
-            if (MC.getConnection() != null) {
-                MC.getConnection().getConnection().disconnect(Component.literal("Auto Log: you were low on health"));
-            }
+            leave("Auto Log: you were low on health");
         }
     }
 
@@ -755,6 +759,37 @@ public final class Modules {
         }
     }
 
+    static final class Coords extends Module {
+        private final Slider facing = toggle("Direction", true);
+        private final Slider other = toggle("Nether coords", true);
+        private final Slider camera = toggle("Follow freecam", false);
+
+        Coords() {
+            super("Coords", RENDER, "Shows your coords on the side.");
+        }
+
+        List<String> lines() {
+            List<String> lines = new ArrayList<>();
+            boolean free = camera.on() && FREECAM.active();
+            Vec3 at = free ? FREECAM.position(1) : MC.player.position();
+            int x = Mth.floor(at.x);
+            int z = Mth.floor(at.z);
+            String text = x + ", " + Mth.floor(at.y) + ", " + z;
+            if (facing.on()) {
+                float yaw = Mth.wrapDegrees(free ? FREECAM.yaw : MC.player.getYRot());
+                String[] names = {"South", "West", "North", "East"};
+                text += "  " + names[Math.floorMod(Math.round(yaw / 90), 4)];
+            }
+            lines.add(text);
+            if (other.on() && MC.level.dimension() == Level.OVERWORLD) {
+                lines.add("Nether: " + Math.floorDiv(x, 8) + ", " + Math.floorDiv(z, 8));
+            } else if (other.on() && MC.level.dimension() == Level.NETHER) {
+                lines.add("Overworld: " + x * 8 + ", " + z * 8);
+            }
+            return lines;
+        }
+    }
+
     static final class TargetHud extends Module {
         private final Slider playersOnly = toggle("Players only", false);
 
@@ -889,6 +924,8 @@ public final class Modules {
         private final Slider unknown = toggle("Show can't tell", false);
         private final Slider range = slider("Range (chunks)", 5, 1, 12, 1);
         private final Slider height = slider("Height", 0, -20, 40, 1);
+        private final Slider lock = toggle("Lock to one Y", false);
+        private final Slider lockedY = slider("Locked Y", 64, -64, 320, 1);
         private final Slider size = slider("Marker size", 1, 0.5, 3, 0.1);
 
         ChunkLoaded() {
@@ -905,7 +942,7 @@ public final class Modules {
             int cx = Mth.floor(view.x) >> 4;
             int cz = Mth.floor(view.z) >> 4;
             int far = range.asInt();
-            double y = view.y - 1.6 + height.value;
+            double y = lock.on() ? lockedY.value : view.y - 1.6 + height.value;
             for (int pass = 0; pass < 2; pass++) {
                 for (int x = cx - far; x <= cx + far; x++) {
                     for (int z = cz - far; z <= cz + far; z++) {
@@ -993,12 +1030,15 @@ public final class Modules {
     }
 
     private static final HealthHearts HEALTH_HEARTS = add(new HealthHearts());
+    static final Coords COORDS = add(new Coords());
     static final TargetHud TARGET_HUD = add(new TargetHud());
     public static final Freecam FREECAM = add(new Freecam());
     public static final Finder FINDER = add(new Finder());
     private static final Esp FOUND_BOXES =
             add(new Esp("Found Player Boxes", ANTIFREECAM, "Boxes everyone on the list. Needs Player Finder on."));
     static final ChunkLoaded CHUNK_LOADED = add(new ChunkLoaded());
+    static final BaseFinder BASE_FINDER = add(new BaseFinder());
+    static final AutoFirework AUTO_FIREWORK = add(new AutoFirework());
 
     // ------------------------------------------------------------------ hooks
 
@@ -1036,7 +1076,8 @@ public final class Modules {
     static boolean anyBoxes() {
         return PLAYER_ESP.active() || MOB_ESP.active() || ITEM_ESP.active() || STORAGE_ESP.active()
                 || FOUND_BOXES.active() || HEALTH_HEARTS.active()
-                || BLOCK_ESP.active() || CHUNK_LOADED.drawsMarkers();
+                || BLOCK_ESP.active() || CHUNK_LOADED.drawsMarkers()
+                || BASE_FINDER.active();
     }
 
     static void drawBoxes(Boxes boxes, float partialTicks) {
@@ -1063,6 +1104,7 @@ public final class Modules {
             }
         }
         if (CHUNK_LOADED.drawsMarkers()) CHUNK_LOADED.draw(boxes);
+        if (BASE_FINDER.active()) BASE_FINDER.drawAll(boxes);
         if (BLOCK_ESP.active()) BLOCK_ESP.drawAll(boxes);
         if (FOUND_BOXES.active()) {
             for (PlayerFinder.Found f : PlayerFinder.results()) {

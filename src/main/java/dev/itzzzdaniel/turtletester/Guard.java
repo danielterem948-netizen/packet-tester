@@ -20,6 +20,14 @@ public final class Guard {
         return server != null && server.ip != null && hostAllowed(server.ip);
     }
 
+    /** A name for where you are, so saved bases only show up in the right place. */
+    public static String place() {
+        Minecraft mc = Minecraft.getInstance();
+        ServerData server = mc.getCurrentServer();
+        String where = mc.hasSingleplayerServer() || server == null ? "singleplayer" : server.ip.toLowerCase(Locale.ROOT);
+        return where + " " + mc.level.dimension();
+    }
+
     static boolean hostAllowed(String address) {
         String host = address.trim().toLowerCase(Locale.ROOT);
         int colon = host.indexOf(':');
