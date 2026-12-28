@@ -1,6 +1,6 @@
 package dev.itzzzdaniel.turtletester.mixin;
 
-import dev.itzzzdaniel.turtletester.ChunkWatch;
+import dev.itzzzdaniel.turtletester.PlayerFinder;
 import io.netty.channel.ChannelHandlerContext;
 import net.minecraft.network.Connection;
 import net.minecraft.network.protocol.Packet;
@@ -14,6 +14,6 @@ public abstract class ConnectionMixin {
     @Inject(method = "channelRead0(Lio/netty/channel/ChannelHandlerContext;Lnet/minecraft/network/protocol/Packet;)V",
             at = @At("HEAD"))
     private void turtletester$read(ChannelHandlerContext context, Packet<?> packet, CallbackInfo ci) {
-        ChunkWatch.onPacket(packet);
+        PlayerFinder.onPacket(packet);
     }
 }

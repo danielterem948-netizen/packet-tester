@@ -7,9 +7,6 @@ import java.util.List;
 public class Module {
     public enum Category { COMBAT, MOVEMENT, MISC, RENDER, ANTIFREECAM }
 
-    /** What the anticheat did when you tried it. You set this yourself in the menu. */
-    public enum Result { UNTESTED, CAUGHT, MISSED }
-
     public static final class Slider {
         public final String name;
         public final double min, max, step;
@@ -41,7 +38,6 @@ public class Module {
     public final Category category;
     public final String help;
     public final List<Slider> sliders = new ArrayList<>();
-    public Result result = Result.UNTESTED;
     public int key = -1;
     private boolean enabled;
 

@@ -1,7 +1,6 @@
 package dev.itzzzdaniel.turtletester;
 
 import com.mojang.blaze3d.platform.InputConstants;
-import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
@@ -14,6 +13,8 @@ import net.fabricmc.fabric.api.client.rendering.v1.hud.HudElementRegistry;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.client.gui.components.PlayerFaceRenderer;
+import net.minecraft.core.BlockPos;
 import net.minecraft.resources.Identifier;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.phys.EntityHitResult;
@@ -81,7 +82,7 @@ public class TurtleTester implements ClientModInitializer {
             g.drawString(mc.font, m.name, right - w - 5, y + 2, TEXT, false);
             y += 12;
         }
-        if (Modules.CHUNK_CHECKER.active()) chunkPanel(g, mc);
+        side(g, mc);
         if (Modules.TARGET_HUD.active() && mc.hitResult instanceof EntityHitResult hit
                 && hit.getEntity() instanceof LivingEntity target) {
             int x = g.guiWidth() / 2 + 12;
@@ -96,57 +97,42 @@ public class TurtleTester implements ClientModInitializer {
         }
     }
 
-    private record Line(String text, int color) {}
-
-    private static void chunkPanel(GuiGraphics g, Minecraft mc) {
-        // With freecam on, check the chunk the camera is in instead of the one you're standing in.
-        int bx = mc.gameRenderer.getMainCamera().blockPosition().getX();
-        int bz = mc.gameRenderer.getMainCamera().blockPosition().getZ();
-        ChunkWatch.Info i = ChunkWatch.at(bx >> 4, bz >> 4);
-        List<Line> lines = new ArrayList<>();
-        lines.add(new Line("Chunk " + (bx >> 4) + ", " + (bz >> 4) + "  below Y " + ChunkWatch.hiddenY(), TEXT));
-        if (mc.player.getY() < ChunkWatch.hiddenY()) {
-            lines.add(new Line("Go above Y " + ChunkWatch.hiddenY() + " for a fair test", YELLOW));
+    /** The left side: is this chunk loaded, and who has been found. */
+    private static void side(GuiGraphics g, Minecraft mc) {
+        int y = 4;
+        if (Modules.CHUNK_LOADED.active()) {
+            // The camera's chunk, so this follows you around in freecam.
+            BlockPos camera = mc.gameRenderer.getMainCamera().blockPosition();
+            boolean loaded = mc.level.hasChunk(camera.getX() >> 4, camera.getZ() >> 4);
+            String text = loaded ? "Chunk loaded" : "Chunk not loaded";
+            MenuScreen.round(g, 4, y, 4 + mc.font.width(text) + 20, y + 14, PANEL);
+            g.fill(9, y + 5, 13, y + 9, loaded ? GREEN : RED);
+            g.drawString(mc.font, text, 18, y + 3, TEXT, false);
+            y += 18;
         }
-        if (i == null || !i.scanned) {
-            lines.add(new Line("Checking...", DIM));
-        } else {
-            lines.add(count("Players sent", i.players));
-            lines.add(count("Other entities sent", i.entities));
-            lines.add(count("Chests/block data sent", i.containers));
-            lines.add(count("Block changes", i.updates));
-            lines.add(count("Mining cracks", i.breaking));
-            lines.add(count("Sounds", i.sounds));
-            lines.add(new Line("Underground blocks: " + (i.realBlocks ? "real" : "hidden"), i.realBlocks ? RED : GREEN));
-            String verdict;
-            int color;
-            if (i.players > 0) {
-                verdict = "LEAK: there's a player here";
-                color = RED;
-            } else if (i.breaking > 0 || i.recent()) {
-                verdict = "LEAK: someone could be here";
-                color = RED;
-            } else if (i.leaks()) {
-                verdict = "LEAK: shows hidden stuff";
-                color = YELLOW;
-            } else {
-                verdict = "Nothing leaked";
-                color = GREEN;
-            }
-            lines.add(new Line(verdict, color));
+        if (!Modules.FINDER.active()) return;
+        List<PlayerFinder.Found> found = PlayerFinder.results();
+        for (int i = 0; i < Math.min(8, found.size()); i++) {
+            card(g, mc, found.get(i), y);
+            y += 29;
         }
-        int w = 0;
-        for (Line l : lines) w = Math.max(w, mc.font.width(l.text));
-        g.fill(4, 4, w + 16, 10 + lines.size() * 11, PANEL);
-        g.fill(4, 4, 6, 10 + lines.size() * 11, GREEN);
-        int y = 8;
-        for (Line l : lines) {
-            g.drawString(mc.font, l.text, 11, y, l.color, false);
-            y += 11;
-        }
+        if (found.size() > 8) g.drawString(mc.font, "+" + (found.size() - 8) + " more", 8, y, DIM, true);
     }
 
-    private static Line count(String label, int n) {
-        return new Line(label + ": " + n, n > 0 ? RED : DIM);
+    private static void card(GuiGraphics g, Minecraft mc, PlayerFinder.Found f, int y) {
+        double dx = f.x() - mc.player.getX();
+        double dz = f.z() - mc.player.getZ();
+        String title = f.name() + "  " + Math.round(Math.sqrt(dx * dx + dz * dz)) + "m";
+        String where = f.x() + ", " + f.y() + ", " + f.z() + (f.known() ? f.now() ? "" : "  (lost)" : "  " + f.how());
+        int w = 34 + Math.max(mc.font.width(title), mc.font.width(where));
+        MenuScreen.round(g, 4, y, 4 + w, y + 26, PANEL);
+        if (f.known()) {
+            PlayerFaceRenderer.draw(g, f.info().getSkin(), 9, y + 5, 16);
+        } else {
+            g.fill(9, y + 5, 25, y + 21, CARD);
+            g.drawString(mc.font, "?", 15, y + 9, YELLOW, false);
+        }
+        g.drawString(mc.font, title, 30, y + 4, f.known() ? f.now() ? RED : DIM : YELLOW, false);
+        g.drawString(mc.font, where, 30, y + 14, DIM, false);
     }
 }

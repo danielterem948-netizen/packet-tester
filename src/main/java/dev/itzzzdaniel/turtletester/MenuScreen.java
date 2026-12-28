@@ -1,7 +1,10 @@
 package dev.itzzzdaniel.turtletester;
 
+import com.mojang.blaze3d.platform.InputConstants;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.input.KeyEvent;
@@ -9,20 +12,27 @@ import net.minecraft.client.input.MouseButtonEvent;
 import net.minecraft.network.chat.Component;
 import org.lwjgl.glfw.GLFW;
 
-/** The right shift menu: tabs on top, module cards underneath, settings on the right. */
+/** The right shift menu: one draggable panel per category, with settings that open under each module. */
 public class MenuScreen extends Screen {
-    private static final String[] TABS = {"Combat", "Movement", "Misc", "Render", "Anti-Freecam"};
-    private static final int CARD_H = 26;
-    private static final int GAP = 5;
-    private static final int SIDE_W = 142;
+    private static final String[] TITLES = {"Combat", "Movement", "Misc", "Render", "Anti-Freecam"};
+    private static final int HEAD = 19;
+    private static final int ROW = 15;
+    private static final int KEY_ROW = 14;
+    private static final int SLIDER_ROW = 22;
 
-    private static int tab;
-    private static Module picked;
+    /** Kept between openings so your panels stay where you put them. */
+    private static final int[] PX = new int[TITLES.length];
+    private static final int[] PY = new int[TITLES.length];
+    private static final boolean[] CLOSED = new boolean[TITLES.length];
+    private static final Set<Module> OPEN = new HashSet<>();
+    private static int placedFor = -1;
 
-    private double scroll;
-    private boolean binding;
-    private Module.Slider dragging;
-    private int x, y, w, h;
+    private int panelW;
+    private Module binding;
+    private Module.Slider sliding;
+    private int slidingX;
+    private int moving = -1;
+    private double grabX, grabY;
 
     public MenuScreen() {
         super(Component.literal("Turtle Tester"));
@@ -30,66 +40,41 @@ public class MenuScreen extends Screen {
 
     @Override
     protected void init() {
-        w = Math.min(520, this.width - 12);
-        h = Math.min(320, this.height - 12);
-        x = (this.width - w) / 2;
-        y = (this.height - h) / 2;
+        int count = TITLES.length;
+        panelW = Math.max(70, Math.min(116, (this.width - 8) / count - 5));
+        if (placedFor != this.width) {
+            int x = (this.width - count * panelW - (count - 1) * 5) / 2;
+            for (int i = 0; i < count; i++) {
+                PX[i] = x + i * (panelW + 5);
+                PY[i] = 14;
+            }
+            placedFor = this.width;
+        }
     }
 
-    private List<Module> shown() {
+    private static List<Module> in(int panel) {
         List<Module> list = new ArrayList<>();
-        for (Module m : Modules.ALL) if (m.category.ordinal() == tab) list.add(m);
+        for (Module m : Modules.ALL) if (m.category.ordinal() == panel) list.add(m);
         return list;
     }
 
-    private int gridW() {
-        return w - SIDE_W - 24;
+    private static int heightOf(Module m) {
+        return ROW + (OPEN.contains(m) ? KEY_ROW + m.sliders.size() * SLIDER_ROW + 3 : 0);
     }
 
-    private int columns() {
-        return gridW() >= 290 ? 2 : 1;
+    private static int heightOf(int panel) {
+        if (CLOSED[panel]) return HEAD;
+        int h = HEAD + 3;
+        for (Module m : in(panel)) h += heightOf(m);
+        return h;
     }
 
-    private int cardW() {
-        return (gridW() - GAP * (columns() - 1)) / columns();
-    }
-
-    private int gridTop() {
-        return y + 50;
-    }
-
-    private int gridBottom() {
-        return y + h - 8;
-    }
-
-    private int cardX(int index) {
-        return x + 8 + index % columns() * (cardW() + GAP);
-    }
-
-    private int cardY(int index) {
-        return gridTop() + index / columns() * (CARD_H + GAP) - (int) scroll;
-    }
-
-    private int sideX() {
-        return x + w - SIDE_W - 8;
-    }
-
-    private int sliderY(int index) {
-        return y + 122 + index * 25;
-    }
-
-    private int tabX(int index) {
-        int tx = x + 8;
-        for (int i = 0; i < index; i++) tx += this.font.width(TABS[i]) + 14;
-        return tx;
-    }
-
-    private static boolean in(double mx, double my, int x1, int y1, int x2, int y2) {
-        return mx >= x1 && mx < x2 && my >= y1 && my < y2;
+    private static boolean over(double mx, double my, int x, int y, int w, int h) {
+        return mx >= x && mx < x + w && my >= y && my < y + h;
     }
 
     /** A filled box with its corners knocked off so it looks rounded. */
-    private static void round(GuiGraphics g, int x1, int y1, int x2, int y2, int color) {
+    static void round(GuiGraphics g, int x1, int y1, int x2, int y2, int color) {
         g.fill(x1 + 2, y1, x2 - 2, y1 + 1, color);
         g.fill(x1 + 1, y1 + 1, x2 - 1, y1 + 2, color);
         g.fill(x1, y1 + 2, x2, y2 - 2, color);
@@ -97,199 +82,174 @@ public class MenuScreen extends Screen {
         g.fill(x1 + 2, y2 - 1, x2 - 2, y2, color);
     }
 
-    private static String resultText(Module m) {
-        return switch (m.result) {
-            case UNTESTED -> "Not tested";
-            case CAUGHT -> "Caught";
-            case MISSED -> "Missed";
-        };
-    }
-
-    private static int resultColor(Module m) {
-        return switch (m.result) {
-            case UNTESTED -> TurtleTester.YELLOW;
-            case CAUGHT -> TurtleTester.GREEN;
-            case MISSED -> TurtleTester.RED;
-        };
-    }
-
     @Override
     public void renderBackground(GuiGraphics g, int mouseX, int mouseY, float delta) {
-        g.fill(0, 0, this.width, this.height, 0x70000000);
+        g.fill(0, 0, this.width, this.height, 0x80000000);
     }
 
     @Override
     public void render(GuiGraphics g, int mouseX, int mouseY, float delta) {
         super.render(g, mouseX, mouseY, delta);
-        round(g, x, y, x + w, y + h, 0xF70D1117);
-        g.drawString(this.font, "Turtle Tester", x + 10, y + 10, TurtleTester.GREEN, false);
-        String off = "All off";
-        String report = "Save report";
-        g.drawString(this.font, off, x + w - 10 - this.font.width(off), y + 10,
-                overOff(mouseX, mouseY) ? TurtleTester.TEXT : TurtleTester.DIM, false);
-        g.drawString(this.font, report, x + w - 26 - this.font.width(off) - this.font.width(report), y + 10,
-                overReport(mouseX, mouseY) ? TurtleTester.TEXT : TurtleTester.DIM, false);
-
-        for (int i = 0; i < TABS.length; i++) {
-            int tx = tabX(i);
-            int tw = this.font.width(TABS[i]) + 10;
-            if (i == tab) round(g, tx, y + 26, tx + tw, y + 42, TurtleTester.CARD);
-            g.drawString(this.font, TABS[i], tx + 5, y + 30, i == tab ? TurtleTester.TEXT : TurtleTester.DIM, false);
+        Module hovered = null;
+        for (int p = 0; p < TITLES.length; p++) {
+            Module m = drawPanel(g, p, mouseX, mouseY);
+            if (m != null) hovered = m;
         }
-
-        g.enableScissor(x + 8, gridTop(), x + 8 + gridW(), gridBottom());
-        List<Module> list = shown();
-        for (int i = 0; i < list.size(); i++) drawCard(g, list.get(i), cardX(i), cardY(i), mouseX, mouseY);
-        g.disableScissor();
-        drawSide(g);
+        String help = hovered != null ? hovered.help : "Left click: on/off    Right click: settings    Drag the titles to move them";
+        int w = this.font.width(help) + 14;
+        int x = (this.width - w) / 2;
+        round(g, x, this.height - 20, x + w, this.height - 5, 0xF00D1117);
+        g.drawString(this.font, help, x + 7, this.height - 16, hovered != null ? TurtleTester.TEXT : TurtleTester.DIM, false);
     }
 
-    private void drawCard(GuiGraphics g, Module m, int cx, int cy, int mouseX, int mouseY) {
-        boolean hover = in(mouseX, mouseY, cx, cy, cx + cardW(), cy + CARD_H) && my(mouseY);
-        int color = m.isEnabled() ? 0xFF17382F : hover ? 0xFF1E2735 : TurtleTester.CARD;
-        round(g, cx, cy, cx + cardW(), cy + CARD_H, color);
-        if (m == picked) g.fill(cx, cy + 4, cx + 2, cy + CARD_H - 4, TurtleTester.GREEN);
-        String badge = resultText(m);
-        int bw = this.font.width(badge) + 10;
-        int bx = cx + cardW() - bw - 6;
-        String name = this.font.plainSubstrByWidth(m.name, bx - cx - 12);
-        g.drawString(this.font, name, cx + 8, cy + 9, TurtleTester.TEXT, false);
-        round(g, bx, cy + 6, bx + bw, cy + 20, 0x30000000 | (resultColor(m) & 0xFFFFFF));
-        g.drawString(this.font, badge, bx + 5, cy + 9, resultColor(m), false);
-    }
-
-    private boolean my(double mouseY) {
-        return mouseY >= gridTop() && mouseY < gridBottom();
-    }
-
-    private void drawSide(GuiGraphics g) {
-        int sx = sideX();
-        round(g, sx, y + 50, sx + SIDE_W, y + h - 8, TurtleTester.CARD);
-        if (picked == null) {
-            g.drawWordWrap(this.font, Component.literal(
-                    "Left click: on or off\n\nRight click: settings\n\nClick a badge to mark if the anticheat caught it"),
-                    sx + 8, y + 60, SIDE_W - 16, TurtleTester.DIM, false);
-            return;
+    private Module drawPanel(GuiGraphics g, int p, int mouseX, int mouseY) {
+        int x = PX[p];
+        int y = PY[p];
+        Module hovered = null;
+        round(g, x, y, x + panelW, y + heightOf(p), 0xF20D1117);
+        g.drawString(this.font, TITLES[p], x + 7, y + 6, TurtleTester.TEXT, false);
+        g.drawString(this.font, CLOSED[p] ? "+" : "-", x + panelW - 12, y + 6, TurtleTester.DIM, false);
+        if (CLOSED[p]) return null;
+        g.fill(x, y + HEAD - 2, x + panelW, y + HEAD - 1, TurtleTester.GREEN);
+        int at = y + HEAD;
+        for (Module m : in(p)) {
+            boolean hover = over(mouseX, mouseY, x, at, panelW, ROW);
+            if (hover) hovered = m;
+            if (m.isEnabled()) {
+                g.fill(x + 2, at, x + panelW - 2, at + ROW - 1, hover ? 0xFF1F4A3B : 0xFF17382F);
+                g.fill(x + 2, at, x + 4, at + ROW - 1, TurtleTester.GREEN);
+            } else if (hover) {
+                g.fill(x + 2, at, x + panelW - 2, at + ROW - 1, 0xFF1E2735);
+            }
+            g.drawString(this.font, this.font.plainSubstrByWidth(m.name, panelW - 18), x + 8, at + 3,
+                    m.isEnabled() ? TurtleTester.GREEN : 0xFFC3CDD9, false);
+            if (OPEN.contains(m)) drawSettings(g, m, x, at + ROW);
+            else if (hover) g.drawString(this.font, "...", x + panelW - 11, at + 2, TurtleTester.DIM, false);
+            at += heightOf(m);
         }
-        g.drawString(this.font, picked.name, sx + 8, y + 58, TurtleTester.TEXT, false);
-        g.drawWordWrap(this.font, Component.literal(picked.help), sx + 8, y + 70, SIDE_W - 16, TurtleTester.DIM, false);
-        String key = binding ? "Press a key (Esc = none)"
-                : "Key: " + (picked.key < 32 ? "none" : keyName(picked.key));
-        round(g, sx + 6, y + 100, sx + SIDE_W - 6, y + 116, 0xFF222D3D);
-        g.drawString(this.font, this.font.plainSubstrByWidth(key, SIDE_W - 18), sx + 11, y + 104, TurtleTester.TEXT, false);
-        for (int i = 0; i < picked.sliders.size(); i++) {
-            Module.Slider s = picked.sliders.get(i);
-            int sy = sliderY(i);
-            g.drawString(this.font, s.name, sx + 8, sy, TurtleTester.DIM, false);
-            g.drawString(this.font, s.text(), sx + SIDE_W - 8 - this.font.width(s.text()), sy, TurtleTester.TEXT, false);
-            int full = SIDE_W - 16;
-            int at = (int) (full * (s.value - s.min) / (s.max - s.min));
-            g.fill(sx + 8, sy + 13, sx + 8 + full, sy + 16, 0xFF2B3647);
-            g.fill(sx + 8, sy + 13, sx + 8 + at, sy + 16, TurtleTester.GREEN);
-            g.fill(sx + 7 + at, sy + 11, sx + 10 + at, sy + 18, TurtleTester.TEXT);
+        return hovered;
+    }
+
+    private void drawSettings(GuiGraphics g, Module m, int x, int y) {
+        g.fill(x + 2, y, x + panelW - 2, y + heightOf(m) - ROW - 2, 0xFF141B26);
+        String key = binding == m ? "Press a key..." : "Key: " + (m.key < 32 ? "none"
+                : InputConstants.Type.KEYSYM.getOrCreate(m.key).getDisplayName().getString());
+        g.drawString(this.font, this.font.plainSubstrByWidth(key, panelW - 14), x + 8, y + 3,
+                binding == m ? TurtleTester.GREEN : TurtleTester.DIM, false);
+        y += KEY_ROW;
+        for (Module.Slider s : m.sliders) {
+            String value = s.min == 0 && s.max == 1 && s.step == 1 ? s.value > 0 ? "on" : "off" : s.text();
+            int valueW = this.font.width(value);
+            g.drawString(this.font, this.font.plainSubstrByWidth(s.name, panelW - valueW - 20), x + 8, y + 3,
+                    TurtleTester.DIM, false);
+            g.drawString(this.font, value, x + panelW - 8 - valueW, y + 3, TurtleTester.TEXT, false);
+            int full = panelW - 16;
+            int filled = (int) (full * (s.value - s.min) / (s.max - s.min));
+            g.fill(x + 8, y + 15, x + 8 + full, y + 17, 0xFF2B3647);
+            g.fill(x + 8, y + 15, x + 8 + filled, y + 17, TurtleTester.GREEN);
+            g.fill(x + 7 + filled, y + 13, x + 10 + filled, y + 19, TurtleTester.TEXT);
+            y += SLIDER_ROW;
         }
-    }
-
-    private static String keyName(int key) {
-        return com.mojang.blaze3d.platform.InputConstants.Type.KEYSYM.getOrCreate(key).getDisplayName().getString();
-    }
-
-    private boolean overOff(double mx, double my) {
-        return in(mx, my, x + w - 12 - this.font.width("All off"), y + 6, x + w - 6, y + 22);
-    }
-
-    private boolean overReport(double mx, double my) {
-        int right = x + w - 24 - this.font.width("All off");
-        return in(mx, my, right - this.font.width("Save report") - 4, y + 6, right, y + 22);
     }
 
     @Override
     public boolean mouseClicked(MouseButtonEvent event, boolean doubleClick) {
         double mx = event.x();
         double my = event.y();
-        binding = false;
-        if (overOff(mx, my)) {
-            for (Module m : Modules.ALL) m.setEnabled(false);
-            return true;
-        }
-        if (overReport(mx, my)) {
-            Modules.say(Store.report() ? "Saved to config/turtletester/report.txt" : "Couldn't save the report");
-            return true;
-        }
-        for (int i = 0; i < TABS.length; i++) {
-            if (in(mx, my, tabX(i), y + 24, tabX(i) + this.font.width(TABS[i]) + 10, y + 44)) {
-                tab = i;
-                scroll = 0;
-                picked = null;
+        binding = null;
+        // Last panel is drawn on top, so check it first.
+        for (int p = TITLES.length - 1; p >= 0; p--) {
+            if (over(mx, my, PX[p], PY[p], panelW, heightOf(p))) {
+                clickPanel(p, mx, my, event.button());
                 return true;
-            }
-        }
-        List<Module> list = shown();
-        for (int i = 0; i < list.size() && my(my); i++) {
-            int cx = cardX(i);
-            int cy = cardY(i);
-            if (!in(mx, my, cx, cy, cx + cardW(), cy + CARD_H)) continue;
-            Module m = list.get(i);
-            int badge = cx + cardW() - this.font.width(resultText(m)) - 16;
-            if (event.button() == 0 && mx >= badge) {
-                Module.Result[] all = Module.Result.values();
-                m.result = all[(m.result.ordinal() + 1) % all.length];
-            } else if (event.button() == 0) {
-                m.setEnabled(!m.isEnabled());
-                picked = m;
-            } else {
-                picked = m;
-            }
-            return true;
-        }
-        if (picked != null) {
-            int sx = sideX();
-            if (in(mx, my, sx + 6, y + 100, sx + SIDE_W - 6, y + 116)) {
-                binding = true;
-                return true;
-            }
-            for (int i = 0; i < picked.sliders.size(); i++) {
-                if (in(mx, my, sx + 4, sliderY(i) + 8, sx + SIDE_W - 4, sliderY(i) + 21)) {
-                    dragging = picked.sliders.get(i);
-                    drag(mx);
-                    return true;
-                }
             }
         }
         return super.mouseClicked(event, doubleClick);
     }
 
-    private void drag(double mx) {
-        double share = (mx - sideX() - 8) / (SIDE_W - 16);
-        dragging.set(dragging.min + Math.max(0, Math.min(1, share)) * (dragging.max - dragging.min));
+    private void clickPanel(int p, double mx, double my, int button) {
+        int x = PX[p];
+        int at = PY[p];
+        if (my < at + HEAD) {
+            if (button != 0 || mx >= x + panelW - 16) {
+                CLOSED[p] = !CLOSED[p];
+            } else {
+                moving = p;
+                grabX = mx - x;
+                grabY = my - at;
+            }
+            return;
+        }
+        at += HEAD;
+        for (Module m : in(p)) {
+            int h = heightOf(m);
+            if (my >= at && my < at + h) {
+                if (my < at + ROW) {
+                    if (button == 0) m.setEnabled(!m.isEnabled());
+                    else if (!OPEN.remove(m)) OPEN.add(m);
+                } else if (my < at + ROW + KEY_ROW) {
+                    binding = m;
+                } else {
+                    int index = (int) ((my - at - ROW - KEY_ROW) / SLIDER_ROW);
+                    if (index < m.sliders.size()) {
+                        sliding = m.sliders.get(index);
+                        slidingX = x + 8;
+                        slide(mx);
+                    }
+                }
+                return;
+            }
+            at += h;
+        }
+    }
+
+    private void slide(double mx) {
+        double share = Math.max(0, Math.min(1, (mx - slidingX) / (panelW - 16)));
+        sliding.set(sliding.min + share * (sliding.max - sliding.min));
     }
 
     @Override
     public boolean mouseDragged(MouseButtonEvent event, double dx, double dy) {
-        if (dragging == null) return super.mouseDragged(event, dx, dy);
-        drag(event.x());
-        return true;
+        if (sliding != null) {
+            slide(event.x());
+            return true;
+        }
+        if (moving >= 0) {
+            PX[moving] = (int) Math.max(0, Math.min(this.width - panelW, event.x() - grabX));
+            PY[moving] = (int) Math.max(0, Math.min(this.height - HEAD, event.y() - grabY));
+            return true;
+        }
+        return super.mouseDragged(event, dx, dy);
     }
 
     @Override
     public boolean mouseReleased(MouseButtonEvent event) {
-        dragging = null;
+        sliding = null;
+        moving = -1;
         return super.mouseReleased(event);
     }
 
+    /** Scrolls all the panels together, for when one gets taller than the screen. */
     @Override
     public boolean mouseScrolled(double mouseX, double mouseY, double dx, double dy) {
-        int rows = (shown().size() + columns() - 1) / columns();
-        int extra = Math.max(0, rows * (CARD_H + GAP) - GAP - (gridBottom() - gridTop()));
-        scroll = Math.max(0, Math.min(extra, scroll - dy * 16));
+        int lowest = 0;
+        int highest = Integer.MAX_VALUE;
+        for (int p = 0; p < TITLES.length; p++) {
+            lowest = Math.max(lowest, PY[p] + heightOf(p));
+            highest = Math.min(highest, PY[p]);
+        }
+        int move = (int) (dy * 16);
+        if (move < 0) move = Math.min(0, Math.max(move, this.height - 26 - lowest));
+        else move = Math.max(0, Math.min(move, 14 - highest));
+        for (int p = 0; p < TITLES.length; p++) PY[p] += move;
         return true;
     }
 
     @Override
     public boolean keyPressed(KeyEvent event) {
-        if (binding && picked != null) {
-            picked.key = event.key() == GLFW.GLFW_KEY_ESCAPE ? -1 : event.key();
-            binding = false;
+        if (binding != null) {
+            binding.key = event.key() == GLFW.GLFW_KEY_ESCAPE ? -1 : event.key();
+            binding = null;
             return true;
         }
         if (event.key() == GLFW.GLFW_KEY_RIGHT_SHIFT) {

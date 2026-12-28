@@ -718,34 +718,29 @@ public final class Modules {
         }
     }
 
-    public static final class ChunkChecker extends Module {
+    public static final class Finder extends Module {
         private final Slider level = slider("Hidden below Y", 0, -48, 64, 16);
+        private final Slider above = slider("Players above it too", 0, 0, 1, 1);
 
-        ChunkChecker() {
-            super("Chunk Checker", ANTIFREECAM, "Shows what the server gives away about each chunk.");
+        Finder() {
+            super("Player Finder", ANTIFREECAM, "Lists players the server gives away underground.");
         }
 
         @Override
         protected void onTick() {
-            ChunkWatch.configure(true, level.asInt());
-            ChunkWatch.tick(MC);
+            PlayerFinder.configure(true, level.asInt());
+            PlayerFinder.tick(MC, above.value > 0);
         }
 
         @Override
         protected void onDisable() {
-            ChunkWatch.configure(false, level.asInt());
+            PlayerFinder.configure(false, level.asInt());
         }
     }
 
-    static final class ChunkBoxes extends Module {
-        ChunkBoxes() {
-            super("Leaking Chunk Boxes", ANTIFREECAM, "Boxes chunks that leak. Needs Chunk Checker on.");
-        }
-    }
-
-    static final class HiddenPlayers extends Module {
-        HiddenPlayers() {
-            super("Hidden Player Check", ANTIFREECAM, "Boxes players below the hidden Y that the server still sent.");
+    static final class Info extends Module {
+        Info(String name, String help) {
+            super(name, ANTIFREECAM, help);
         }
     }
 
@@ -803,9 +798,11 @@ public final class Modules {
 
     public static final Module TARGET_HUD = add(new Esp("Target HUD", "Shows the health of who you're looking at."));
     public static final Freecam FREECAM = add(new Freecam());
-    public static final ChunkChecker CHUNK_CHECKER = add(new ChunkChecker());
-    private static final Module CHUNK_BOXES = add(new ChunkBoxes());
-    private static final Module HIDDEN_PLAYERS = add(new HiddenPlayers());
+    public static final Finder FINDER = add(new Finder());
+    private static final Module FOUND_BOXES =
+            add(new Info("Found Player Boxes", "Boxes everyone on the list. Needs Player Finder on."));
+    public static final Module CHUNK_LOADED =
+            add(new Info("Chunk Loaded", "Shows if the server sent the chunk your camera is in."));
 
     // ------------------------------------------------------------------ hooks
 
@@ -825,7 +822,7 @@ public final class Modules {
     static void allOff() {
         for (Module m : ALL) m.setEnabled(false);
         swapBack = -1;
-        ChunkWatch.clear();
+        PlayerFinder.clear();
     }
 
     /** Runs right before an attack goes out, so the swapped item is the one that hits. */
@@ -841,7 +838,7 @@ public final class Modules {
 
     static boolean anyBoxes() {
         return PLAYER_ESP.active() || MOB_ESP.active() || ITEM_ESP.active() || STORAGE_ESP.active()
-                || CHUNK_BOXES.active() || HIDDEN_PLAYERS.active();
+                || FOUND_BOXES.active();
     }
 
     static void drawBoxes(Boxes boxes, float partialTicks) {
@@ -849,8 +846,7 @@ public final class Modules {
             if (e == MC.player) continue;
             int color = -1;
             if (e instanceof Player) {
-                if (HIDDEN_PLAYERS.active() && e.getY() < ChunkWatch.hiddenY()) color = 0xFF5555;
-                else if (PLAYER_ESP.active()) color = 0x35D0A0;
+                if (PLAYER_ESP.active()) color = 0x35D0A0;
             } else if (e instanceof ItemEntity) {
                 if (ITEM_ESP.active()) color = 0xFFFFFF;
             } else if (e instanceof LivingEntity && MOB_ESP.active()) {
@@ -873,11 +869,10 @@ public final class Modules {
                 }
             }
         }
-        if (CHUNK_BOXES.active()) {
-            int top = ChunkWatch.hiddenY();
-            for (ChunkWatch.Info i : ChunkWatch.worst(40)) {
-                boxes.box(new AABB(i.x * 16, MC.level.getMinY(), i.z * 16, i.x * 16 + 16, top, i.z * 16 + 16),
-                        i.players > 0 ? 0xFF5555 : 0xFFD040);
+        if (FOUND_BOXES.active()) {
+            for (PlayerFinder.Found f : PlayerFinder.results()) {
+                AABB spot = new AABB(f.x(), f.y(), f.z(), f.x() + 1, f.y() + 2, f.z() + 1);
+                boxes.box(f.known() ? spot : spot.inflate(2), f.known() ? 0xFF5555 : 0xFFD040);
             }
         }
     }
