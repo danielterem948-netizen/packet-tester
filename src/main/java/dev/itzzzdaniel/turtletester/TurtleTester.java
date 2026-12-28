@@ -49,7 +49,7 @@ public class TurtleTester implements ClientModInitializer {
         ClientPlayConnectionEvents.DISCONNECT.register((handler, mc) -> mc.execute(Modules::allOff));
         ClientChunkEvents.CHUNK_LOAD.register((level, chunk) -> {
             // Checked right away, before anything in the chunk changes.
-            if (Modules.CHUNK_LOADED.active() || Modules.AUTO_FIREWORK.follows()) ChunkAge.of(level, chunk);
+            if (Modules.CHUNK_LOADED.isRemembered() || Modules.AUTO_FIREWORK.follows()) ChunkAge.of(level, chunk);
         });
         HudElementRegistry.addLast(Identifier.parse("turtletester:hud"), (graphics, delta) -> hud(graphics));
     }
@@ -89,6 +89,7 @@ public class TurtleTester implements ClientModInitializer {
         // Waits a second so the message doesn't get lost in the join messages.
         if (justJoined && mc.player.tickCount > 20 && mc.level != null) {
             justJoined = false;
+            Modules.resumeAll();
             if (Guard.allowedHere()) Modules.BASE_FINDER.welcomeBack();
         }
         if (mc.screen == null) keybinds(mc);
@@ -159,7 +160,7 @@ public class TurtleTester implements ClientModInitializer {
             String text = "Too far away to check";
             int color = DIM;
             if (mc.level.hasChunk(cx, cz)) {
-                switch (ChunkAge.of(mc.level, mc.level.getChunk(cx, cz))) {
+                switch (ChunkAge.smooth(mc.level, cx, cz)) {
                     case BEFORE -> {
                         text = "Chunk loaded before";
                         color = GREEN;

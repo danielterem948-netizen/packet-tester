@@ -659,6 +659,11 @@ public final class Modules {
         }
 
         @Override
+        protected boolean comesBack() {
+            return false;
+        }
+
+        @Override
         protected void onEnable() {
             step = 0;
         }
@@ -845,6 +850,11 @@ public final class Modules {
         }
 
         @Override
+        protected boolean comesBack() {
+            return false;
+        }
+
+        @Override
         protected void onEnable() {
             position = MC.player.getEyePosition();
             last = position;
@@ -947,7 +957,7 @@ public final class Modules {
                 for (int x = cx - far; x <= cx + far; x++) {
                     for (int z = cz - far; z <= cz + far; z++) {
                         if (!MC.level.hasChunk(x, z)) continue;
-                        ChunkAge.Age age = ChunkAge.of(MC.level, MC.level.getChunk(x, z));
+                        ChunkAge.Age age = ChunkAge.smooth(MC.level, x, z);
                         boolean show = switch (age) {
                             case BEFORE -> loaded.on();
                             case FIRST -> notLoaded.on();
@@ -1060,8 +1070,18 @@ public final class Modules {
         if (MC.player != null && MC.level != null) AUTO_FIREWORK.frame();
     }
 
+    /** Turns everything back on that was on when you left. */
+    static void resumeAll() {
+        List<String> names = new ArrayList<>();
+        for (Module m : ALL) {
+            m.resume();
+            if (m.isEnabled()) names.add(m.name);
+        }
+        if (!names.isEmpty()) say("Back on: " + String.join(", ", names));
+    }
+
     static void allOff() {
-        for (Module m : ALL) m.setEnabled(false);
+        for (Module m : ALL) m.pause();
         swapBack = -1;
         PlayerFinder.clear();
         ChunkAge.clear();

@@ -69,6 +69,8 @@ public class Module {
     public final List<Slider> sliders = new ArrayList<>();
     public int key = -1;
     private boolean enabled;
+    /** On when you left, so it comes back on when you join again. */
+    private boolean remembered;
 
     public Module(String name, Category category, String help) {
         this.name = name;
@@ -97,10 +99,39 @@ public class Module {
 
     public final void setEnabled(boolean on) {
         if (on == enabled || (on && !Guard.allowedHere())) return;
+        apply(on);
+        if (!comesBack()) return;
+        remembered = on;
+        Store.save();
+    }
+
+    private void apply(boolean on) {
         enabled = on;
         Store.log(this, on);
         if (on) onEnable();
         else onDisable();
+    }
+
+    /** Off because you left the server, not because you turned it off. */
+    final void pause() {
+        if (enabled) apply(false);
+    }
+
+    final void resume() {
+        if (remembered && !enabled && Guard.allowedHere()) apply(true);
+    }
+
+    public final boolean isRemembered() {
+        return remembered;
+    }
+
+    final void setRemembered(boolean on) {
+        remembered = on && comesBack();
+    }
+
+    /** False for things that would be weird to turn on by themselves when you join. */
+    protected boolean comesBack() {
+        return true;
     }
 
     /** Anything to save besides the sliders. Null means nothing. */

@@ -37,10 +37,11 @@ public final class Store {
         } catch (IOException | IllegalArgumentException e) {
             return;
         }
-        // Modules always start switched off. Only the settings come back.
+        // Modules that were on come back once you join somewhere it's allowed.
         for (Module m : Modules.ALL) {
             try {
                 m.key = Integer.parseInt(p.getProperty(m.name + ".key", "-1"));
+                m.setRemembered(Boolean.parseBoolean(p.getProperty(m.name + ".on", "false")));
                 String extra = p.getProperty(m.name + ".extra");
                 if (extra != null) m.load(extra);
                 for (Module.Slider s : m.sliders) {
@@ -56,6 +57,7 @@ public final class Store {
         Properties p = new Properties();
         for (Module m : Modules.ALL) {
             p.setProperty(m.name + ".key", String.valueOf(m.key));
+            p.setProperty(m.name + ".on", String.valueOf(m.isRemembered()));
             if (m.save() != null) p.setProperty(m.name + ".extra", m.save());
             for (Module.Slider s : m.sliders) p.setProperty(m.name + "." + s.name, String.valueOf(s.value));
         }

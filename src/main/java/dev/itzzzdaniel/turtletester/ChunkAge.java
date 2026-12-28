@@ -7,6 +7,7 @@ import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.GlobalPalette;
 import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.chunk.LevelChunkSection;
+import net.minecraft.world.level.chunk.LinearPalette;
 import net.minecraft.world.level.chunk.Palette;
 import net.minecraft.world.level.chunk.PalettedContainer;
 import net.minecraft.world.level.chunk.SingleValuePalette;
@@ -43,25 +44,60 @@ public final class ChunkAge {
     }
 
     private static Age check(LevelChunk chunk) {
-        int before = 0;
-        int first = 0;
-        boolean flowing = false;
-        for (LevelChunkSection section : chunk.getSections()) {
+        // Underground is counted apart, because an anti-freecam or anti-xray can rewrite it and ruin the clues.
+        int[] above = new int[2];
+        int[] below = new int[2];
+        LevelChunkSection[] sections = chunk.getSections();
+        for (int i = 0; i < sections.length; i++) {
+            LevelChunkSection section = sections[i];
             if (section.hasOnlyAir()) continue;
             Palette<BlockState> palette = ((PalettedContainer<BlockState>) section.getStates()).data.palette();
             // These two don't keep a list for the section, so they say nothing.
             if (palette instanceof GlobalPalette<?> || palette instanceof SingleValuePalette<?>) continue;
-            BlockState listed = palette.valueFor(0);
             BlockState corner = section.getBlockState(0, 0, 0);
-            if (!corner.isAir()) {
-                if (listed.isAir()) first++;
-                else if (listed == corner) before++;
+            if (corner.isAir()) continue;
+            BlockState listed = palette.valueFor(0);
+            int[] votes = chunk.getMinY() + i * 16 >= 0 ? above : below;
+            if (listed.isAir()) {
+                votes[0]++;
+            } else if (listed == corner && palette instanceof LinearPalette<?>) {
+                // Only for short lists. With lots of different blocks the list gets rebuilt while the chunk is still
+                // being made, so a brand new one would look old.
+                votes[1]++;
             }
-            // Water and lava only start flowing after a chunk has been loaded for a bit.
-            flowing |= section.maybeHas(s -> !s.getFluidState().isEmpty() && !s.getFluidState().isSource());
         }
-        if (first > before) return Age.FIRST;
-        if (before > first || flowing) return Age.BEFORE;
+        Age surface = judge(above);
+        return surface != Age.UNKNOWN ? surface : above[0] + above[1] > 1 ? Age.UNKNOWN : judge(below);
+    }
+
+    /** Needs at least two clues, and three out of four have to agree. Otherwise it's better to say nothing. */
+    private static Age judge(int[] votes) {
+        int total = votes[0] + votes[1];
+        if (total < 2) return Age.UNKNOWN;
+        if (votes[0] * 4 >= total * 3) return Age.FIRST;
+        if (votes[1] * 4 >= total * 3) return Age.BEFORE;
         return Age.UNKNOWN;
+    }
+
+    /**
+     * For showing to people: a chunk that disagrees with everything around it is most likely a mistake.
+     * The real edge of a trail always has a few neighbors that match.
+     */
+    public static Age smooth(ClientLevel level, int cx, int cz) {
+        Age mine = lookup(level, cx, cz);
+        if (mine == null) return Age.UNKNOWN;
+        int before = 0;
+        int first = 0;
+        for (int dx = -1; dx <= 1; dx++) {
+            for (int dz = -1; dz <= 1; dz++) {
+                if (dx == 0 && dz == 0) continue;
+                Age age = lookup(level, cx + dx, cz + dz);
+                if (age == Age.BEFORE) before++;
+                else if (age == Age.FIRST) first++;
+            }
+        }
+        if (before >= 6 && first <= 1) return Age.BEFORE;
+        if (first >= 6 && before <= 1) return Age.FIRST;
+        return mine;
     }
 }

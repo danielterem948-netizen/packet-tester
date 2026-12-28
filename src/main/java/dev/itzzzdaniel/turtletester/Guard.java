@@ -8,7 +8,7 @@ import net.minecraft.client.multiplayer.ServerData;
 /** The server lock. Every module checks this, so nothing runs anywhere else. */
 public final class Guard {
     /** Only add servers whose owner said yes. */
-    private static final List<String> ALLOWED_HOSTS = List.of("turtlesmp.life", "apollocpvp.org", "localhost", "127.0.0.1");
+    private static final List<String> ALLOWED_HOSTS = List.of("turtlesmp.life", "localhost", "127.0.0.1");
 
     private Guard() {}
 

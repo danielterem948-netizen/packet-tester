@@ -18,7 +18,7 @@ import net.minecraft.world.phys.Vec3;
 /** Keeps you boosted while you fly with an elytra, and can steer along chunks someone already loaded. */
 public final class AutoFirework extends Module {
     private static final int OFFHAND = 40;
-    private static final int DECIDE_EVERY = 10;
+    private static final int DECIDE_EVERY = 5;
 
     private final Slider wait = slider("Wait longer (ticks)", 0, 0, 40, 1);
     private final Slider refill = toggle("Refill from inventory", true);
@@ -27,7 +27,7 @@ public final class AutoFirework extends Module {
     private final Slider follow = toggle("Follow loaded chunks", false);
     private final Slider checkBases = toggle("Fly to maybe bases", true);
     private final Slider height = slider("Fly at Y", 180, 80, 310, 5);
-    private final Slider turnSpeed = slider("Turn speed (deg/s)", 40, 15, 120, 5);
+    private final Slider turnSpeed = slider("Fastest turn (deg/s)", 90, 30, 180, 10);
     private final Slider lowElytra = slider("Elytra is low at", 30, 5, 200, 5);
     private final Slider leaveWhenOut = toggle("Leave when it runs out", true);
 
@@ -44,6 +44,7 @@ public final class AutoFirework extends Module {
     private String place;
     private int sinceSave;
     private int chasing;
+    private boolean toldEnd;
     private float heading;
     private float pitch;
     private double yawSpeed, pitchSpeed;
@@ -53,6 +54,10 @@ public final class AutoFirework extends Module {
 
     AutoFirework() {
         super("Auto Firework", Category.MISC, "Uses the next rocket right when the last boost ends.");
+    }
+
+    void stopFollowing() {
+        follow.set(0);
     }
 
     public boolean follows() {
@@ -265,6 +270,8 @@ public final class AutoFirework extends Module {
             sinceDecision = 0;
             heading = pilot.decide((x, z) -> ChunkAge.lookup(mc.level, x, z), mc.player.getX(), mc.player.getZ(),
                     heading, view);
+            if (pilot.ended() && !toldEnd) Modules.say("No more loaded chunks around here, flying straight");
+            toldEnd = pilot.ended();
         }
         if (++sinceSave >= 1200) savePath();
 
@@ -288,8 +295,8 @@ public final class AutoFirework extends Module {
         double yawLeft = Mth.wrapDegrees(heading - mc.player.getYRot());
         double pitchLeft = pitch - mc.player.getXRot();
         double most = turnSpeed.value;
-        yawSpeed = ease(yawSpeed, yawLeft, 1.8, most, seconds);
-        pitchSpeed = ease(pitchSpeed, pitchLeft, 2.5, Math.max(most, 40), seconds);
+        yawSpeed = ease(yawSpeed, yawLeft, 3, most, seconds);
+        pitchSpeed = ease(pitchSpeed, pitchLeft, 3, most, seconds);
         // The game turns mouse movement into degrees by multiplying by 0.15.
         mc.player.turn(yawSpeed * seconds / 0.15, pitchSpeed * seconds / 0.15);
     }
