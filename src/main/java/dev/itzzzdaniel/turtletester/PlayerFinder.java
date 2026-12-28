@@ -2,8 +2,10 @@ package dev.itzzzdaniel.turtletester;
 
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import net.minecraft.client.Minecraft;
@@ -11,7 +13,6 @@ import net.minecraft.client.multiplayer.PlayerInfo;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.protocol.Packet;
 import net.minecraft.network.protocol.game.ClientboundBlockDestructionPacket;
-import net.minecraft.network.protocol.game.ClientboundBlockUpdatePacket;
 import net.minecraft.network.protocol.game.ClientboundBundlePacket;
 import net.minecraft.network.protocol.game.ClientboundLevelEventPacket;
 import net.minecraft.network.protocol.game.ClientboundSoundPacket;
@@ -41,7 +42,10 @@ public final class PlayerFinder {
     }
 
     private static final class Clues {
+        final Set<Long> spots = new HashSet<>();
         double points;
+        /** When a player last did something here. Machines never move this. */
+        long lastHuman;
         long last;
         int x, y, z;
         String how = "";
@@ -86,21 +90,24 @@ public final class PlayerFinder {
         if (packet instanceof ClientboundBundlePacket bundle) {
             for (Packet<?> inner : bundle.subPackets()) onPacket(inner);
         } else if (packet instanceof ClientboundBlockDestructionPacket p) {
-            clue(p.getPos(), 2, "mining");
+            clue(p.getPos(), true, false, "mining");
         } else if (packet instanceof ClientboundLevelEventPacket p) {
-            if (p.getType() == BLOCK_BROKEN_EVENT) clue(p.getPos(), 2, "breaking blocks");
+            // Pistons and water break blocks too, so this only backs up a real player clue.
+            if (p.getType() == BLOCK_BROKEN_EVENT) clue(p.getPos(), false, false, "breaking blocks");
         } else if (packet instanceof ClientboundSoundPacket p) {
             // Only sounds players make. Mobs, water and lava don't count.
             if (p.getSource() == SoundSource.PLAYERS) {
-                clue(BlockPos.containing(p.getX(), p.getY(), p.getZ()), 2, "player sounds");
+                clue(BlockPos.containing(p.getX(), p.getY(), p.getZ()), true, true, "player sounds");
             }
-        } else if (packet instanceof ClientboundBlockUpdatePacket p) {
-            // Redstone and growing plants cause these too, so one is only a small hint.
-            clue(p.getPos(), 0.25, "changing blocks");
         }
+        // Plain block changes are left out on purpose. Redstone clocks, farms and water cause them nonstop.
     }
 
-    private static void clue(BlockPos pos, double points, String how) {
+    /**
+     * @param human  only a player does this, so machines can't set it off
+     * @param repeat whether the same spot can count again. A machine hits the same blocks over and over.
+     */
+    private static void clue(BlockPos pos, boolean human, boolean repeat, String how) {
         if (pos.getY() >= hiddenY) return;
         double dx = pos.getX() - myX;
         double dy = pos.getY() - myY;
@@ -110,11 +117,18 @@ public final class PlayerFinder {
         long now = System.currentTimeMillis();
         synchronized (CLUES) {
             Clues c = CLUES.computeIfAbsent(id, k -> new Clues());
+            if (!repeat && !c.spots.add(pos.asLong())) {
+                // Someone still mining the same block is still there, but it's not a new clue.
+                if (human) c.lastHuman = now;
+                return;
+            }
+            if (c.spots.size() > 4096) c.spots.clear();
             // Old clues fade, so a chunk needs several close together.
             if (c.last > 0) c.points *= Math.pow(0.5, (now - c.last) / 10_000.0);
-            c.points += points;
+            c.points += 2;
+            if (human) c.lastHuman = now;
             c.last = now;
-            if (points >= 1 || c.how.isEmpty()) {
+            if (human || c.how.isEmpty()) {
                 c.x = pos.getX();
                 c.y = pos.getY();
                 c.z = pos.getZ();
@@ -151,7 +165,7 @@ public final class PlayerFinder {
         synchronized (CLUES) {
             CLUES.values().removeIf(c -> now - c.last > KEEP_CLUES);
             for (Clues c : CLUES.values()) {
-                if (c.points >= ENOUGH) unknown.add(new Found(null, "Someone", c.how, c.x, c.y, c.z, c.last));
+                if (now - c.lastHuman < KEEP_CLUES && c.points >= ENOUGH) unknown.add(new Found(null, "Someone", c.how, c.x, c.y, c.z, c.lastHuman));
             }
         }
         // Clues close to someone already on the list are most likely them, so don't count them twice.
