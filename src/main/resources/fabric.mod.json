@@ -1,9 +1,9 @@
 {
   "schemaVersion": 1,
   "id": "turtletester",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "name": "Turtle Tester",
-  "description": "Anticheat and anti-freecam tester for TurtleSmp. Only works in singleplayer, on localhost and on apollocpvp and TurtleSmp.",
+  "description": "Anticheat and anti-freecam tester for TurtleSmp. Only works in singleplayer, on localhost and on TurtleSmp.",
   "authors": ["itzzzdaniel"],
   "environment": "client",
   "entrypoints": { "client": ["dev.itzzzdaniel.turtletester.TurtleTester"] },

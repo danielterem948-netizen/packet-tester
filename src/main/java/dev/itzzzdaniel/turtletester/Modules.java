@@ -152,7 +152,7 @@ public final class Modules {
         private final Slider range = slider("Range", 3, 2.5, 6, 0.1);
         private final Slider charge = slider("Attack charge %", 100, 0, 100, 5);
         private final Slider turn = slider("Turn speed %", 100, 0, 100, 5);
-        private final Slider mobs = slider("Hit mobs too", 0, 0, 1, 1);
+        private final Slider mobs = toggle("Hit mobs too", false);
 
         KillAura() {
             super("Kill Aura", COMBAT, "Hits the closest player by itself.");
@@ -170,6 +170,7 @@ public final class Modules {
 
     static final class TriggerBot extends Module {
         private final Slider charge = slider("Attack charge %", 100, 0, 100, 5);
+        private final Slider mobs = toggle("Hit mobs too", false);
 
         TriggerBot() {
             super("Trigger Bot", COMBAT, "Hits when your crosshair is on a player.");
@@ -178,7 +179,8 @@ public final class Modules {
         @Override
         protected void onTick() {
             if (inMenu() || !(MC.hitResult instanceof EntityHitResult hit)) return;
-            if (!(hit.getEntity() instanceof Player)) return;
+            if (!(hit.getEntity() instanceof LivingEntity)) return;
+            if (!(hit.getEntity() instanceof Player) && !mobs.on()) return;
             if (MC.player.getAttackStrengthScale(0) * 100 >= charge.value) hit(hit.getEntity());
         }
     }
@@ -186,6 +188,8 @@ public final class Modules {
     static final class AimAssist extends Module {
         private final Slider range = slider("Range", 5, 3, 10, 0.5);
         private final Slider strength = slider("Strength %", 15, 1, 100, 1);
+        private final Slider mobs = toggle("Aim at mobs too", false);
+        private final Slider holding = toggle("Only holding attack", false);
 
         AimAssist() {
             super("Aim Assist", COMBAT, "Pulls your aim toward the closest player.");
@@ -193,8 +197,8 @@ public final class Modules {
 
         @Override
         protected void onTick() {
-            if (inMenu()) return;
-            Entity target = nearest(range.value, false);
+            if (inMenu() || (holding.on() && !MC.options.keyAttack.isDown())) return;
+            Entity target = nearest(range.value, mobs.on());
             if (target != null) face(target.getBoundingBox().getCenter(), strength.value / 100);
         }
     }
@@ -218,7 +222,9 @@ public final class Modules {
     static final class AutoCrystal extends Module {
         private final Slider range = slider("Range", 4.5, 3, 6, 0.1);
         private final Slider delay = slider("Delay (ticks)", 2, 0, 10, 1);
-        private final Slider turn = slider("Look at crystal", 1, 0, 1, 1);
+        private final Slider turn = toggle("Look at crystal", true);
+        private final Slider place = toggle("Place crystals", true);
+        private final Slider pop = toggle("Pop crystals", true);
         private int wait;
 
         AutoCrystal() {
@@ -229,7 +235,7 @@ public final class Modules {
         protected void onTick() {
             if (inMenu() || wait-- > 0) return;
             for (Entity e : MC.level.entitiesForRendering()) {
-                if (!(e instanceof EndCrystal) || distance(e) > range.value) continue;
+                if (!pop.on() || !(e instanceof EndCrystal) || distance(e) > range.value) continue;
                 if (turn.value > 0) face(e.getBoundingBox().getCenter(), 1);
                 hit(e);
                 wait = delay.asInt();
@@ -237,7 +243,7 @@ public final class Modules {
             }
             Entity target = nearest(range.value + 2, false);
             int slot = hotbar(Items.END_CRYSTAL);
-            if (target == null || slot < 0) return;
+            if (!place.on() || target == null || slot < 0) return;
             BlockPos base = spot(target);
             if (base == null) return;
             select(slot);
@@ -271,6 +277,7 @@ public final class Modules {
 
     static final class AnchorMacro extends Module {
         private final Slider delay = slider("Delay (ticks)", 1, 0, 10, 1);
+        private final Slider blow = toggle("Blow it up too", true);
         private int wait;
 
         AnchorMacro() {
@@ -284,6 +291,7 @@ public final class Modules {
             BlockState state = MC.level.getBlockState(hit.getBlockPos());
             if (!state.is(Blocks.RESPAWN_ANCHOR)) return;
             boolean charged = state.getValue(RespawnAnchorBlock.CHARGE) > 0;
+            if (charged && !blow.on()) return;
             int slot = charged
                     ? hotbar(stack -> !stack.is(Items.GLOWSTONE) && !stack.is(Items.RESPAWN_ANCHOR))
                     : hotbar(Items.GLOWSTONE);
@@ -320,15 +328,22 @@ public final class Modules {
     }
 
     static final class HoverTotem extends Module {
+        private final Slider delay = slider("Delay (ticks)", 0, 0, 10, 1);
+        private int hovered;
+
         HoverTotem() {
             super("Hover Totem", COMBAT, "Moves a totem to your offhand when you hover it.");
         }
 
         @Override
         protected void onTick() {
-            if (!(MC.screen instanceof InventoryScreen screen) || screen.hoveredSlot == null) return;
-            if (MC.player.getOffhandItem().is(Items.TOTEM_OF_UNDYING)) return;
-            if (!screen.hoveredSlot.getItem().is(Items.TOTEM_OF_UNDYING)) return;
+            if (!(MC.screen instanceof InventoryScreen screen) || screen.hoveredSlot == null
+                    || MC.player.getOffhandItem().is(Items.TOTEM_OF_UNDYING)
+                    || !screen.hoveredSlot.getItem().is(Items.TOTEM_OF_UNDYING)) {
+                hovered = 0;
+                return;
+            }
+            if (hovered++ < delay.asInt()) return;
             MC.gameMode.handleInventoryMouseClick(0, screen.hoveredSlot.index, OFFHAND_BUTTON, ClickType.SWAP, MC.player);
         }
     }
@@ -349,13 +364,15 @@ public final class Modules {
     }
 
     static final class AutoJumpReset extends Module {
+        private final Slider chance = slider("Chance %", 100, 5, 100, 5);
+
         AutoJumpReset() {
             super("Auto Jump Reset", COMBAT, "Jumps right when you get hit to take less knockback.");
         }
 
         @Override
         protected void onTick() {
-            if (MC.player.hurtTime == 9 && MC.player.onGround()) MC.player.jumpFromGround();
+            if (MC.player.hurtTime == 9 && MC.player.onGround() && Math.random() * 100 < chance.value) MC.player.jumpFromGround();
         }
     }
 
@@ -373,6 +390,12 @@ public final class Modules {
     }
 
     static final class MaceSwap extends Module {
+        private final Slider falling = toggle("Only when falling", false);
+
+        boolean wanted() {
+            return active() && (!falling.on() || MC.player.fallDistance > 1.5);
+        }
+
         MaceSwap() {
             super("Mace Swap", COMBAT, "Swaps to your mace for the hit, then back.");
         }
@@ -428,13 +451,15 @@ public final class Modules {
     }
 
     static final class NoFall extends Module {
+        private final Slider distance = slider("Start after (blocks)", 2, 0, 10, 0.5);
+
         NoFall() {
             super("No Fall", MOVEMENT, "Tells the server you're on the ground.");
         }
 
         @Override
         protected void onTick() {
-            if (MC.player.fallDistance <= 2 || MC.player.isFallFlying()) return;
+            if (MC.player.fallDistance <= distance.value || MC.player.isFallFlying()) return;
             MC.player.connection.send(new ServerboundMovePlayerPacket.StatusOnly(true, MC.player.horizontalCollision));
         }
     }
@@ -573,6 +598,8 @@ public final class Modules {
     }
 
     static final class AutoTool extends Module {
+        private final Slider sneaking = toggle("Not while sneaking", false);
+
         AutoTool() {
             super("Auto Tool", MISC, "Picks the fastest tool for the block.");
         }
@@ -580,6 +607,7 @@ public final class Modules {
         @Override
         protected void onTick() {
             if (inMenu() || !MC.options.keyAttack.isDown()) return;
+            if (sneaking.on() && MC.player.isShiftKeyDown()) return;
             if (!(MC.hitResult instanceof BlockHitResult hit) || hit.getType() != HitResult.Type.BLOCK) return;
             BlockState state = MC.level.getBlockState(hit.getBlockPos());
             int best = selected();
@@ -596,13 +624,20 @@ public final class Modules {
     }
 
     static final class AutoRespawn extends Module {
+        private final Slider delay = slider("Delay (ticks)", 0, 0, 60, 5);
+        private int waited;
+
         AutoRespawn() {
             super("Auto Respawn", MISC, "Skips the death screen.");
         }
 
         @Override
         protected void onTick() {
-            if (!(MC.screen instanceof DeathScreen)) return;
+            if (!(MC.screen instanceof DeathScreen)) {
+                waited = 0;
+                return;
+            }
+            if (waited++ < delay.asInt()) return;
             MC.player.respawn();
             MC.setScreen(null);
         }
@@ -647,13 +682,72 @@ public final class Modules {
 
     // ----------------------------------------------------------------- render
 
-    static final class Esp extends Module {
-        Esp(String name, String help) {
+    /** Boxes and tracers for one kind of thing. */
+    static class Esp extends Module {
+        final Slider box = toggle("Box", true);
+        final Slider fill = toggle("Fill box", true);
+        final Slider tracers = toggle("Tracers", false);
+        final Slider range = slider("Range (blocks)", 128, 16, 256, 16);
+
+        Esp(String name, Category category, String help) {
+            super(name, category, help);
+        }
+
+        void draw(Boxes boxes, AABB where, int rgb) {
+            Vec3 middle = where.getCenter();
+            if (middle.distanceTo(MC.gameRenderer.getMainCamera().position()) > range.value) return;
+            if (box.on()) boxes.box(where, rgb, fill.on());
+            if (tracers.on()) boxes.tracer(middle, rgb);
+        }
+    }
+
+    static final class ColorEsp extends Esp {
+        final Slider color;
+
+        ColorEsp(String name, String help, int hue) {
             super(name, RENDER, help);
+            color = slider("Color", hue, 0, 360, 5);
+        }
+    }
+
+    static final class StorageEsp extends Esp {
+        private final Slider chests = toggle("Chests", true);
+        private final Slider shulkers = toggle("Shulkers", true);
+        private final Slider barrels = toggle("Barrels", true);
+        private final Slider ender = toggle("Ender chests", true);
+        private final Slider hoppers = toggle("Hoppers", true);
+        private final Slider spawners = toggle("Spawners", true);
+
+        StorageEsp() {
+            super("Storage ESP", RENDER, "Boxes chests, shulkers, barrels, hoppers and spawners.");
+        }
+
+        /** -1 means don't draw it. */
+        int colorOf(BlockEntity be) {
+            if (be instanceof ShulkerBoxBlockEntity) return shulkers.on() ? 0xD060FF : -1;
+            if (be instanceof EnderChestBlockEntity) return ender.on() ? 0x9050FF : -1;
+            if (be instanceof SpawnerBlockEntity) return spawners.on() ? 0xFF5555 : -1;
+            if (be instanceof ChestBlockEntity) return chests.on() ? 0xFFA030 : -1;
+            if (be instanceof BarrelBlockEntity) return barrels.on() ? 0xC08040 : -1;
+            if (be instanceof HopperBlockEntity) return hoppers.on() ? 0xA0A0A0 : -1;
+            return -1;
+        }
+    }
+
+    static final class TargetHud extends Module {
+        private final Slider playersOnly = toggle("Players only", false);
+
+        TargetHud() {
+            super("Target HUD", RENDER, "Shows the health of who you're looking at.");
+        }
+
+        boolean wants(LivingEntity e) {
+            return active() && (!playersOnly.on() || e instanceof Player);
         }
     }
 
     static final class Fullbright extends Module {
+        private final Slider brightness = slider("Brightness", 16, 1, 16, 1);
         private Double before;
 
         Fullbright() {
@@ -663,7 +757,7 @@ public final class Modules {
         @Override
         protected void onTick() {
             if (before == null) before = MC.options.gamma().get();
-            ((OptionInstanceAccessor) (Object) MC.options.gamma()).turtletester$setRaw(16.0);
+            ((OptionInstanceAccessor) (Object) MC.options.gamma()).turtletester$setRaw(brightness.value);
         }
 
         @Override
@@ -720,16 +814,17 @@ public final class Modules {
 
     public static final class Finder extends Module {
         private final Slider level = slider("Hidden below Y", 0, -48, 64, 16);
-        private final Slider above = slider("Players above it too", 0, 0, 1, 1);
+        private final Slider onlyHidden = toggle("Only below hidden Y", false);
+        private final Slider alert = toggle("Alert sound", true);
 
         Finder() {
-            super("Player Finder", ANTIFREECAM, "Lists players the server gives away underground.");
+            super("Player Finder", ANTIFREECAM, "Tells you when a player loads in, and lists them on the left.");
         }
 
         @Override
         protected void onTick() {
             PlayerFinder.configure(true, level.asInt());
-            PlayerFinder.tick(MC, above.value > 0);
+            PlayerFinder.tick(MC, onlyHidden.value > 0, alert.value > 0);
         }
 
         @Override
@@ -765,7 +860,7 @@ public final class Modules {
     }
 
     public static final NoKnockback NO_KNOCKBACK = add(new NoKnockback());
-    private static final Module MACE_SWAP = add(new MaceSwap());
+    private static final MaceSwap MACE_SWAP = add(new MaceSwap());
     private static final Module SHIELD_BREAKER = add(new ShieldBreaker());
 
     static {
@@ -786,23 +881,22 @@ public final class Modules {
         add(new ThrowItem("Key Wind Charge", "Throws a wind charge. Bind it to a key.", Items.WIND_CHARGE));
     }
 
-    private static final Module PLAYER_ESP = add(new Esp("Player ESP", "Boxes players through walls."));
-    private static final Module MOB_ESP = add(new Esp("Mob ESP", "Boxes mobs through walls."));
-    private static final Module ITEM_ESP = add(new Esp("Item ESP", "Boxes dropped items through walls."));
-    private static final Module STORAGE_ESP =
-            add(new Esp("Storage ESP", "Boxes chests, shulkers, barrels, hoppers and spawners."));
+    private static final ColorEsp PLAYER_ESP = add(new ColorEsp("Player ESP", "Shows players through walls.", 160));
+    private static final ColorEsp MOB_ESP = add(new ColorEsp("Mob ESP", "Shows mobs through walls.", 35));
+    private static final ColorEsp ITEM_ESP = add(new ColorEsp("Item ESP", "Shows dropped items through walls.", 55));
+    private static final StorageEsp STORAGE_ESP = add(new StorageEsp());
 
     static {
         add(new Fullbright());
     }
 
-    public static final Module TARGET_HUD = add(new Esp("Target HUD", "Shows the health of who you're looking at."));
+    static final TargetHud TARGET_HUD = add(new TargetHud());
     public static final Freecam FREECAM = add(new Freecam());
     public static final Finder FINDER = add(new Finder());
-    private static final Module FOUND_BOXES =
-            add(new Info("Found Player Boxes", "Boxes everyone on the list. Needs Player Finder on."));
+    private static final Esp FOUND_BOXES =
+            add(new Esp("Found Player Boxes", ANTIFREECAM, "Boxes everyone on the list. Needs Player Finder on."));
     public static final Module CHUNK_LOADED =
-            add(new Info("Chunk Loaded", "Shows if the server sent the chunk your camera is in."));
+            add(new Info("Chunk Loaded", "Shows if someone was in this chunk before you."));
 
     // ------------------------------------------------------------------ hooks
 
@@ -823,6 +917,7 @@ public final class Modules {
         for (Module m : ALL) m.setEnabled(false);
         swapBack = -1;
         PlayerFinder.clear();
+        ChunkAge.clear();
     }
 
     /** Runs right before an attack goes out, so the swapped item is the one that hits. */
@@ -830,7 +925,7 @@ public final class Modules {
         if (!Guard.allowedHere() || !(target instanceof LivingEntity living)) return;
         int slot = -1;
         if (SHIELD_BREAKER.active() && living.isBlocking()) slot = hotbar(stack -> stack.is(ItemTags.AXES));
-        else if (MACE_SWAP.active()) slot = hotbar(Items.MACE);
+        else if (MACE_SWAP.wanted()) slot = hotbar(Items.MACE);
         if (slot < 0 || slot == selected()) return;
         if (swapBack < 0) swapBack = selected();
         select(slot);
@@ -844,27 +939,22 @@ public final class Modules {
     static void drawBoxes(Boxes boxes, float partialTicks) {
         for (Entity e : MC.level.entitiesForRendering()) {
             if (e == MC.player) continue;
-            int color = -1;
-            if (e instanceof Player) {
-                if (PLAYER_ESP.active()) color = 0x35D0A0;
-            } else if (e instanceof ItemEntity) {
-                if (ITEM_ESP.active()) color = 0xFFFFFF;
-            } else if (e instanceof LivingEntity && MOB_ESP.active()) {
-                color = 0xFFB040;
-            }
-            if (color < 0) continue;
+            ColorEsp esp = e instanceof Player ? PLAYER_ESP : e instanceof ItemEntity ? ITEM_ESP
+                    : e instanceof LivingEntity ? MOB_ESP : null;
+            if (esp == null || !esp.active()) continue;
             Vec3 shift = e.getPosition(partialTicks).subtract(e.position());
-            boxes.box(e.getBoundingBox().move(shift), color);
+            esp.draw(boxes, e.getBoundingBox().move(shift), esp.color.rgb());
         }
         if (STORAGE_ESP.active()) {
             int cx = MC.player.chunkPosition().x;
             int cz = MC.player.chunkPosition().z;
-            for (int x = cx - 8; x <= cx + 8; x++) {
-                for (int z = cz - 8; z <= cz + 8; z++) {
+            int chunks = (int) Math.ceil(STORAGE_ESP.range.value / 16);
+            for (int x = cx - chunks; x <= cx + chunks; x++) {
+                for (int z = cz - chunks; z <= cz + chunks; z++) {
                     if (!MC.level.hasChunk(x, z)) continue;
                     for (BlockEntity be : MC.level.getChunk(x, z).getBlockEntities().values()) {
-                        int color = storageColor(be);
-                        if (color >= 0) boxes.box(new AABB(be.getBlockPos()).deflate(0.05), color);
+                        int color = STORAGE_ESP.colorOf(be);
+                        if (color >= 0) STORAGE_ESP.draw(boxes, new AABB(be.getBlockPos()).deflate(0.05), color);
                     }
                 }
             }
@@ -872,17 +962,8 @@ public final class Modules {
         if (FOUND_BOXES.active()) {
             for (PlayerFinder.Found f : PlayerFinder.results()) {
                 AABB spot = new AABB(f.x(), f.y(), f.z(), f.x() + 1, f.y() + 2, f.z() + 1);
-                boxes.box(f.known() ? spot : spot.inflate(2), f.known() ? 0xFF5555 : 0xFFD040);
+                FOUND_BOXES.draw(boxes, f.known() ? spot : spot.inflate(2), f.known() ? 0xFF5555 : 0xFFD040);
             }
         }
-    }
-
-    private static int storageColor(BlockEntity be) {
-        if (be instanceof ShulkerBoxBlockEntity) return 0xD060FF;
-        if (be instanceof EnderChestBlockEntity) return 0x9050FF;
-        if (be instanceof SpawnerBlockEntity) return 0xFF5555;
-        if (be instanceof ChestBlockEntity || be instanceof BarrelBlockEntity) return 0xFFA030;
-        if (be instanceof HopperBlockEntity) return 0xA0A0A0;
-        return -1;
     }
 }

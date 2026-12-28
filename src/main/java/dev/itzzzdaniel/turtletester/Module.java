@@ -25,6 +25,31 @@ public class Module {
             value = Math.max(min, Math.min(max, stepped));
         }
 
+        /** An on/off switch instead of a slider. */
+        public boolean isSwitch() {
+            return min == 0 && max == 1 && step == 1;
+        }
+
+        public boolean on() {
+            return value > 0;
+        }
+
+        public boolean isColor() {
+            return name.equals("Color");
+        }
+
+        /** Turns a color slider (0 to 360 around the rainbow) into RGB. */
+        public int rgb() {
+            double h = value / 60;
+            int rgb = 0;
+            for (int offset : new int[] {5, 3, 1}) {
+                double k = (offset + h) % 6;
+                double channel = 1 - 0.8 * Math.max(0, Math.min(1, Math.min(k, 4 - k)));
+                rgb = rgb << 8 | (int) Math.round(channel * 255);
+            }
+            return rgb;
+        }
+
         public int asInt() {
             return (int) Math.round(value);
         }
@@ -51,6 +76,10 @@ public class Module {
         Slider s = new Slider(name, value, min, max, step);
         sliders.add(s);
         return s;
+    }
+
+    protected Slider toggle(String name, boolean on) {
+        return slider(name, on ? 1 : 0, 0, 1, 1);
     }
 
     public final boolean isEnabled() {

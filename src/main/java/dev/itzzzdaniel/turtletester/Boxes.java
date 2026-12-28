@@ -42,10 +42,28 @@ public final class Boxes {
         source.endBatch(THROUGH_WALLS);
     }
 
-    /** An outline made of thin bars, plus a light fill. */
-    public void box(AABB world, int rgb) {
+    /** A thin line from the middle of your screen to a spot in the world. */
+    public void tracer(Vec3 target, int rgb) {
+        var view = Minecraft.getInstance().gameRenderer.getMainCamera();
+        Vec3 from = Vec3.directionFromRotation(view.xRot(), view.yRot()).scale(10);
+        Vec3 to = target.subtract(camera);
+        Vec3 side = to.subtract(from).cross(from);
+        if (side.lengthSqr() < 1.0E-6) return;
+        side = side.normalize();
+        // Wider when farther away, so it looks the same width the whole way.
+        Vec3 a = side.scale(from.length() * 0.0011);
+        Vec3 b = side.scale(Math.max(0.002, to.length() * 0.0011));
+        quad(0xD0000000 | rgb,
+                (float) (from.x - a.x), (float) (from.y - a.y), (float) (from.z - a.z),
+                (float) (from.x + a.x), (float) (from.y + a.y), (float) (from.z + a.z),
+                (float) (to.x + b.x), (float) (to.y + b.y), (float) (to.z + b.z),
+                (float) (to.x - b.x), (float) (to.y - b.y), (float) (to.z - b.z));
+    }
+
+    /** An outline made of thin bars, plus a light fill if you want it. */
+    public void box(AABB world, int rgb, boolean filled) {
         AABB b = world.move(-camera.x, -camera.y, -camera.z);
-        fill(b, 0x28000000 | rgb);
+        if (filled) fill(b, 0x28000000 | rgb);
         double distance = b.getCenter().length();
         double t = Math.max(0.01, Math.min(0.25, distance * 0.0016));
         int line = 0xE0000000 | rgb;

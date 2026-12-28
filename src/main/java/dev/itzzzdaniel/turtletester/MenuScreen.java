@@ -19,6 +19,7 @@ public class MenuScreen extends Screen {
     private static final int ROW = 15;
     private static final int KEY_ROW = 14;
     private static final int SLIDER_ROW = 22;
+    private static final int SWITCH_ROW = 14;
 
     /** Kept between openings so your panels stay where you put them. */
     private static final int[] PX = new int[TITLES.length];
@@ -59,7 +60,14 @@ public class MenuScreen extends Screen {
     }
 
     private static int heightOf(Module m) {
-        return ROW + (OPEN.contains(m) ? KEY_ROW + m.sliders.size() * SLIDER_ROW + 3 : 0);
+        if (!OPEN.contains(m)) return ROW;
+        int h = ROW + KEY_ROW + 3;
+        for (Module.Slider s : m.sliders) h += heightOf(s);
+        return h;
+    }
+
+    private static int heightOf(Module.Slider s) {
+        return s.isSwitch() ? SWITCH_ROW : SLIDER_ROW;
     }
 
     private static int heightOf(int panel) {
@@ -138,7 +146,18 @@ public class MenuScreen extends Screen {
                 binding == m ? TurtleTester.GREEN : TurtleTester.DIM, false);
         y += KEY_ROW;
         for (Module.Slider s : m.sliders) {
-            String value = s.min == 0 && s.max == 1 && s.step == 1 ? s.value > 0 ? "on" : "off" : s.text();
+            if (s.isSwitch()) {
+                g.drawString(this.font, this.font.plainSubstrByWidth(s.name, panelW - 34), x + 8, y + 3,
+                        s.on() ? TurtleTester.TEXT : TurtleTester.DIM, false);
+                int sx = x + panelW - 24;
+                round(g, sx, y + 3, sx + 16, y + 11, s.on() ? TurtleTester.GREEN : 0xFF2B3647);
+                int knob = s.on() ? sx + 9 : sx + 1;
+                g.fill(knob, y + 4, knob + 6, y + 10, TurtleTester.TEXT);
+                y += SWITCH_ROW;
+                continue;
+            }
+            String value = s.isColor() ? "" : s.text();
+            int bar = s.isColor() ? 0xFF000000 | s.rgb() : TurtleTester.GREEN;
             int valueW = this.font.width(value);
             g.drawString(this.font, this.font.plainSubstrByWidth(s.name, panelW - valueW - 20), x + 8, y + 3,
                     TurtleTester.DIM, false);
@@ -146,7 +165,8 @@ public class MenuScreen extends Screen {
             int full = panelW - 16;
             int filled = (int) (full * (s.value - s.min) / (s.max - s.min));
             g.fill(x + 8, y + 15, x + 8 + full, y + 17, 0xFF2B3647);
-            g.fill(x + 8, y + 15, x + 8 + filled, y + 17, TurtleTester.GREEN);
+            g.fill(x + 8, y + 15, x + 8 + (s.isColor() ? full : filled), y + 17, bar);
+            if (s.isColor()) g.fill(x + panelW - 18, y + 3, x + panelW - 8, y + 11, bar);
             g.fill(x + 7 + filled, y + 13, x + 10 + filled, y + 19, TurtleTester.TEXT);
             y += SLIDER_ROW;
         }
@@ -190,16 +210,27 @@ public class MenuScreen extends Screen {
                 } else if (my < at + ROW + KEY_ROW) {
                     binding = m;
                 } else {
-                    int index = (int) ((my - at - ROW - KEY_ROW) / SLIDER_ROW);
-                    if (index < m.sliders.size()) {
-                        sliding = m.sliders.get(index);
-                        slidingX = x + 8;
-                        slide(mx);
-                    }
+                    clickSetting(m, at + ROW + KEY_ROW, x, mx, my);
                 }
                 return;
             }
             at += h;
+        }
+    }
+
+    private void clickSetting(Module m, int y, int x, double mx, double my) {
+        for (Module.Slider s : m.sliders) {
+            if (my >= y && my < y + heightOf(s)) {
+                if (s.isSwitch()) {
+                    s.set(s.on() ? 0 : 1);
+                } else {
+                    sliding = s;
+                    slidingX = x + 8;
+                    slide(mx);
+                }
+                return;
+            }
+            y += heightOf(s);
         }
     }
 

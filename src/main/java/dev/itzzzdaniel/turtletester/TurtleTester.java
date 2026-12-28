@@ -5,6 +5,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 import net.fabricmc.api.ClientModInitializer;
+import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientChunkEvents;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientLifecycleEvents;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.keybinding.v1.KeyBindingHelper;
@@ -41,6 +42,10 @@ public class TurtleTester implements ClientModInitializer {
         ClientLifecycleEvents.CLIENT_STARTED.register(mc -> Store.load());
         ClientTickEvents.END_CLIENT_TICK.register(TurtleTester::tick);
         ClientPlayConnectionEvents.DISCONNECT.register((handler, mc) -> mc.execute(Modules::allOff));
+        ClientChunkEvents.CHUNK_LOAD.register((level, chunk) -> {
+            // Checked right away, before anything in the chunk changes.
+            if (Modules.CHUNK_LOADED.active()) ChunkAge.of(level, chunk);
+        });
         HudElementRegistry.addLast(Identifier.parse("turtletester:hud"), (graphics, delta) -> hud(graphics));
     }
 
@@ -83,8 +88,8 @@ public class TurtleTester implements ClientModInitializer {
             y += 12;
         }
         side(g, mc);
-        if (Modules.TARGET_HUD.active() && mc.hitResult instanceof EntityHitResult hit
-                && hit.getEntity() instanceof LivingEntity target) {
+        if (mc.hitResult instanceof EntityHitResult hit && hit.getEntity() instanceof LivingEntity target
+                && Modules.TARGET_HUD.wants(target)) {
             int x = g.guiWidth() / 2 + 12;
             int top = g.guiHeight() / 2 + 12;
             String name = target.getName().getString();
@@ -97,16 +102,34 @@ public class TurtleTester implements ClientModInitializer {
         }
     }
 
-    /** The left side: is this chunk loaded, and who has been found. */
+    /** The left side: was this chunk loaded before, and who has been found. */
     private static void side(GuiGraphics g, Minecraft mc) {
         int y = 4;
         if (Modules.CHUNK_LOADED.active()) {
             // The camera's chunk, so this follows you around in freecam.
             BlockPos camera = mc.gameRenderer.getMainCamera().blockPosition();
-            boolean loaded = mc.level.hasChunk(camera.getX() >> 4, camera.getZ() >> 4);
-            String text = loaded ? "Chunk loaded" : "Chunk not loaded";
+            int cx = camera.getX() >> 4;
+            int cz = camera.getZ() >> 4;
+            String text = "Too far away to check";
+            int color = DIM;
+            if (mc.level.hasChunk(cx, cz)) {
+                switch (ChunkAge.of(mc.level, mc.level.getChunk(cx, cz))) {
+                    case BEFORE -> {
+                        text = "Chunk loaded before";
+                        color = GREEN;
+                    }
+                    case FIRST -> {
+                        text = "Not loaded, you're first";
+                        color = RED;
+                    }
+                    case UNKNOWN -> {
+                        text = "Can't tell for this chunk";
+                        color = YELLOW;
+                    }
+                }
+            }
             MenuScreen.round(g, 4, y, 4 + mc.font.width(text) + 20, y + 14, PANEL);
-            g.fill(9, y + 5, 13, y + 9, loaded ? GREEN : RED);
+            g.fill(9, y + 5, 13, y + 9, color);
             g.drawString(mc.font, text, 18, y + 3, TEXT, false);
             y += 18;
         }

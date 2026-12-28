@@ -15,6 +15,7 @@ import net.minecraft.network.protocol.game.ClientboundBlockUpdatePacket;
 import net.minecraft.network.protocol.game.ClientboundBundlePacket;
 import net.minecraft.network.protocol.game.ClientboundLevelEventPacket;
 import net.minecraft.network.protocol.game.ClientboundSoundPacket;
+import net.minecraft.sounds.SoundEvents;
 import net.minecraft.sounds.SoundSource;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.player.Player;
@@ -122,7 +123,7 @@ public final class PlayerFinder {
         }
     }
 
-    public static void tick(Minecraft mc, boolean aboveToo) {
+    public static void tick(Minecraft mc, boolean onlyHidden, boolean sound) {
         myX = mc.player.getX();
         myY = mc.player.getY();
         myZ = mc.player.getZ();
@@ -131,12 +132,17 @@ public final class PlayerFinder {
 
         for (Entity e : mc.level.entitiesForRendering()) {
             if (e == mc.player || !(e instanceof Player)) continue;
-            if (e.getY() >= hiddenY && !aboveToo) continue;
+            if (onlyHidden && e.getY() >= hiddenY) continue;
             // NPCs and fake players usually aren't on the tab list.
             PlayerInfo info = mc.getConnection().getPlayerInfo(e.getUUID());
             if (info == null) continue;
+            boolean isNew = !NAMED.containsKey(e.getUUID());
             NAMED.put(e.getUUID(), new Found(info, info.getProfile().name(), "server sent them",
                     e.getBlockX(), e.getBlockY(), e.getBlockZ(), now));
+            if (isNew) {
+                Modules.say(info.getProfile().name() + " loaded in, " + Math.round(e.distanceTo(mc.player)) + "m away");
+                if (sound) mc.player.playSound(SoundEvents.EXPERIENCE_ORB_PICKUP, 1, 1);
+            }
         }
         NAMED.values().removeIf(f -> now - f.seen() > KEEP_NAMED);
 
