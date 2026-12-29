@@ -47,6 +47,7 @@ public final class ChunkAge {
         // Underground is counted apart, because an anti-freecam or anti-xray can rewrite it and ruin the clues.
         int[] above = new int[2];
         int[] below = new int[2];
+        int weak = 0;
         LevelChunkSection[] sections = chunk.getSections();
         for (int i = 0; i < sections.length; i++) {
             LevelChunkSection section = sections[i];
@@ -58,24 +59,25 @@ public final class ChunkAge {
             if (corner.isAir()) continue;
             BlockState listed = palette.valueFor(0);
             int[] votes = chunk.getMinY() + i * 16 >= 0 ? above : below;
-            if (listed.isAir()) {
-                votes[0]++;
-            } else if (listed == corner && palette instanceof LinearPalette<?>) {
-                // Only for short lists. With lots of different blocks the list gets rebuilt while the chunk is still
-                // being made, so a brand new one would look old.
-                votes[1]++;
+            if (listed.isAir()) votes[0]++;
+            else if (listed == corner) {
+                // With lots of different blocks the list gets rebuilt while the chunk is still being made, so a brand
+                // new one can look old. That only counts when there's nothing better.
+                if (palette instanceof LinearPalette<?>) votes[1]++;
+                else weak++;
             }
         }
-        Age surface = judge(above);
-        return surface != Age.UNKNOWN ? surface : above[0] + above[1] > 1 ? Age.UNKNOWN : judge(below);
+        Age age = judge(above);
+        if (age == Age.UNKNOWN) age = judge(below);
+        return age == Age.UNKNOWN && above[0] + below[0] == 0 && weak >= 2 ? Age.BEFORE : age;
     }
 
-    /** Needs at least two clues, and three out of four have to agree. Otherwise it's better to say nothing. */
+    /** One clue is enough if nothing disagrees. Otherwise two out of three have to agree. */
     private static Age judge(int[] votes) {
         int total = votes[0] + votes[1];
-        if (total < 2) return Age.UNKNOWN;
-        if (votes[0] * 4 >= total * 3) return Age.FIRST;
-        if (votes[1] * 4 >= total * 3) return Age.BEFORE;
+        if (total == 0) return Age.UNKNOWN;
+        if (votes[0] * 3 >= total * 2) return Age.FIRST;
+        if (votes[1] * 3 >= total * 2) return Age.BEFORE;
         return Age.UNKNOWN;
     }
 

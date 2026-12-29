@@ -115,7 +115,7 @@ public final class Modules {
     }
 
     /** Turns toward a point. share is 0 to 1, where 1 snaps straight there. */
-    static void face(Vec3 point, double share) {
+    private static void face(Vec3 point, double share) {
         float yaw = MC.player.getYRot();
         float pitch = MC.player.getXRot();
         MC.player.setYRot(yaw + (float) (Mth.wrapDegrees(yawTo(point) - yaw) * share));
@@ -1029,8 +1029,6 @@ public final class Modules {
         add(new ThrowItem("Key Wind Charge", "Throws a wind charge. Bind it to a key.", Items.WIND_CHARGE));
     }
 
-    static final AutoBuild AUTO_BUILD = add(new AutoBuild());
-
     private static final ColorEsp PLAYER_ESP = add(new ColorEsp("Player ESP", "Shows players through walls.", 160));
     private static final ColorEsp MOB_ESP = add(new ColorEsp("Mob ESP", "Shows mobs through walls.", 35));
     private static final ColorEsp ITEM_ESP = add(new ColorEsp("Item ESP", "Shows dropped items through walls.", 55));
@@ -1062,7 +1060,6 @@ public final class Modules {
             select(swapBack);
             swapBack = -1;
         }
-        AUTO_BUILD.tickPreview();
         for (Module m : ALL) {
             if (m.active()) m.onTick();
         }
@@ -1105,7 +1102,7 @@ public final class Modules {
         return PLAYER_ESP.active() || MOB_ESP.active() || ITEM_ESP.active() || STORAGE_ESP.active()
                 || FOUND_BOXES.active() || HEALTH_HEARTS.active()
                 || BLOCK_ESP.active() || CHUNK_LOADED.drawsMarkers()
-                || BASE_FINDER.active() || AUTO_BUILD.draws();
+                || BASE_FINDER.active();
     }
 
     static void drawBoxes(Boxes boxes, float partialTicks) {
@@ -1134,7 +1131,6 @@ public final class Modules {
         if (CHUNK_LOADED.drawsMarkers()) CHUNK_LOADED.draw(boxes);
         if (BASE_FINDER.active()) BASE_FINDER.drawAll(boxes);
         if (BLOCK_ESP.active()) BLOCK_ESP.drawAll(boxes);
-        if (AUTO_BUILD.draws()) AUTO_BUILD.draw(boxes);
         if (FOUND_BOXES.active()) {
             for (PlayerFinder.Found f : PlayerFinder.results()) {
                 AABB spot = new AABB(f.x(), f.y(), f.z(), f.x() + 1, f.y() + 2, f.z() + 1);

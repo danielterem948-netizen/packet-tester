@@ -2,25 +2,13 @@ plugins {
     id 'fabric-loom' version '1.14-SNAPSHOT'
 }
 
-version = '1.13.0'
+version = '1.14.0'
 group = 'dev.itzzzdaniel'
 
 repositories {
     exclusiveContent {
         forRepository { maven { name = 'Modrinth'; url = 'https://api.modrinth.com/maven' } }
         filter { includeGroup 'maven.modrinth' }
-    }
-    // Baritone's own downloads on GitHub.
-    exclusiveContent {
-        forRepository {
-            ivy {
-                name = 'Baritone'
-                url = 'https://github.com/cabaletta/baritone/releases/download'
-                patternLayout { artifact 'v[revision]/[module]-[revision].[ext]' }
-                metadataSources { artifact() }
-            }
-        }
-        filter { includeGroup 'cabaletta' }
     }
 }
 
@@ -36,10 +24,6 @@ dependencies {
 
     // The official ExploitPreventer 1.1.0 jar (MIT, by NikOverflow), unmodified, packed inside ours.
     include 'maven.modrinth:VdINCTcD:uJ26azBY'
-
-    // The official Baritone 1.17.0 for 1.21.11 (LGPL-3.0, github.com/cabaletta/baritone), unmodified, packed inside too.
-    modCompileOnly 'cabaletta:baritone-api-fabric:1.17.0'
-    include 'cabaletta:baritone-api-fabric:1.17.0'
 }
 
 tasks.withType(JavaCompile).configureEach {
