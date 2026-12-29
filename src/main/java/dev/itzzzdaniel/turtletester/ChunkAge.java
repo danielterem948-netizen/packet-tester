@@ -1,8 +1,13 @@
 package dev.itzzzdaniel.turtletester;
 
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.Map;
+import java.util.Set;
 import net.minecraft.client.multiplayer.ClientLevel;
+import net.minecraft.core.Holder;
+import net.minecraft.world.level.biome.Biome;
+import net.minecraft.world.level.biome.Biomes;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.GlobalPalette;
 import net.minecraft.world.level.chunk.LevelChunk;
@@ -18,6 +23,10 @@ import net.minecraft.world.level.chunk.SingleValuePalette;
  * Each 16x16x16 section comes with a list of the blocks in it. While a chunk is being generated that list starts
  * with air, because the section started out empty. Once the server has saved and reloaded the chunk, the list is
  * rebuilt in reading order, so it starts with whatever block is in the first corner.
+ *
+ * Biomes work the same way, and they're even better: every chunk starts out as plains until its real biome is filled
+ * in. A list that still has plains in it when nothing there is plains was never saved. That works in empty chunks too,
+ * which is most of the End. The idea to use biomes comes from XaeroPlus.
  */
 public final class ChunkAge {
     public enum Age { BEFORE, FIRST, UNKNOWN }
@@ -31,19 +40,57 @@ public final class ChunkAge {
         KNOWN.clear();
     }
 
+    /** Mods like Bobby put saved copies of chunks where the server didn't send any. Those say nothing. */
+    private static boolean real(LevelChunk chunk) {
+        return chunk.getClass() == LevelChunk.class;
+    }
+
+    /** True when the server itself has sent this chunk. */
+    static boolean sent(ClientLevel level, int cx, int cz) {
+        return level.hasChunk(cx, cz) && real(level.getChunk(cx, cz));
+    }
+
     public static Age of(ClientLevel level, LevelChunk chunk) {
+        if (!real(chunk)) return Age.UNKNOWN;
         long id = (long) chunk.getPos().x << 32 | (chunk.getPos().z & 0xFFFFFFFFL);
         return KNOWN.computeIfAbsent(level.dimension(), k -> new HashMap<>()).computeIfAbsent(id, k -> check(chunk));
     }
 
     /** What we know about a chunk, even if it isn't loaded right now. Null means nothing. */
     public static Age lookup(ClientLevel level, int cx, int cz) {
-        if (level.hasChunk(cx, cz)) return of(level, level.getChunk(cx, cz));
+        if (level.hasChunk(cx, cz)) {
+            LevelChunk chunk = level.getChunk(cx, cz);
+            if (real(chunk)) return of(level, chunk);
+        }
         Map<Long, Age> known = KNOWN.get(level.dimension());
         return known == null ? null : known.get((long) cx << 32 | (cz & 0xFFFFFFFFL));
     }
 
     private static Age check(LevelChunk chunk) {
+        Age biomes = checkBiomes(chunk);
+        return biomes != Age.UNKNOWN ? biomes : checkBlocks(chunk);
+    }
+
+    /** Can't tell where the biome really is plains, because then it's in the list either way. */
+    private static Age checkBiomes(LevelChunk chunk) {
+        for (LevelChunkSection section : chunk.getSections()) {
+            if (!(section.getBiomes() instanceof PalettedContainer<Holder<Biome>> biomes)) continue;
+            Palette<Holder<Biome>> list = biomes.data.palette();
+            if (list instanceof GlobalPalette<?>) continue;
+            int plains = -1;
+            for (int i = 0; i < list.getSize(); i++) {
+                if (list.valueFor(i).is(Biomes.PLAINS)) plains = i;
+            }
+            if (plains < 0) return Age.BEFORE;
+            if (list.getSize() == 1) continue;
+            Set<Integer> used = new HashSet<>();
+            biomes.data.storage().getAll(used::add);
+            if (!used.contains(plains)) return Age.FIRST;
+        }
+        return Age.UNKNOWN;
+    }
+
+    private static Age checkBlocks(LevelChunk chunk) {
         // Underground is counted apart, because an anti-freecam or anti-xray can rewrite it and ruin the clues.
         int[] above = new int[2];
         int[] below = new int[2];

@@ -1,14 +1,17 @@
 package dev.itzzzdaniel.turtletester;
 
 import java.util.ArrayDeque;
+import java.util.Arrays;
 import java.util.Collection;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
+import java.util.PriorityQueue;
 import java.util.Set;
 
 /**
- * Picks which way to fly to follow chunks someone already loaded. It goes straight unless there's a good reason
- * not to, and treats everything you could already see from your path as done.
+ * Follows chunks someone already loaded. It draws a small map of everything it knows around you, finds the places where
+ * the trail goes on out of sight, and plans a way there that stays in the middle. Then it flies along that way and
+ * plans again a moment later.
  */
 public final class Pilot {
     /** What's known about a chunk. Null means the server hasn't sent it yet. */
@@ -16,32 +19,35 @@ public final class Pilot {
         ChunkAge.Age at(int cx, int cz);
     }
 
-    private record Way(double mean, int known, int trail) {}
-
-    /** Right next to your path. */
-    private static final int NEAR = 2;
-    /** Your last few chunks don't count as done yet, or it couldn't follow a bend. */
+    /** How far the map goes to each side, in chunks. */
+    private static final int REACH = 22;
+    private static final int SIDE = REACH * 2 + 1;
+    private static final byte NOTHING = 0, LOADED = 1, NEW = 2, UNSURE = 3;
+    /** Aims this many chunks ahead on the planned way. Shorter wobbles, longer cuts corners. */
+    private static final int AIM = 4;
     private static final int RECENT = 20;
-    /** Reaches past what you could see, so it doesn't follow the edge of its own trail back. */
-    private static final int DONE_EXTRA = 5;
-    private static final double GOOD = 0.35;
-    private static final int SEARCH = 24;
-    private static final int MOST_CHECKS = 6;
+    private static final int EDGE_CAP = 12;
 
     private final Set<Long> flown = new LinkedHashSet<>();
-    private final Set<Long> near = new HashSet<>();
+    /** Seen on this flight, so never a reason to turn around. */
     private final Set<Long> done = new HashSet<>();
+    /** Really close to where you flew. The only thing it stays away from when it has lost the trail. */
+    private final Set<Long> close = new HashSet<>();
+    /** Seen on an earlier flight. Still better than flying off the trail. */
+    private final Set<Long> before = new HashSet<>();
     private final ArrayDeque<Long> recent = new ArrayDeque<>();
-    private int badLooks;
-    private int cooldown;
-    /** A spot it's flying to because the trail might go on there. */
-    private Long goingBack;
-    private final Set<Long> checked = new HashSet<>();
-    private int checks;
-    private int goodLooks;
-    /** Which way the trail was going the last time it was easy to follow. */
-    private float course = Float.NaN;
     private boolean ended;
+    private int nothingFor;
+    /** Which way the trail was going the last time it could see one. */
+    private float lastCourse = Float.NaN;
+
+    private final byte[] raw = new byte[SIDE * SIDE];
+    private final byte[] map = new byte[SIDE * SIDE];
+    private final double[] edge = new double[SIDE * SIDE];
+    private final double[] cost = new double[SIDE * SIDE];
+    private final int[] from = new int[SIDE * SIDE];
+
+    private record Step(int cell, double cost) {}
 
     public static long id(int cx, int cz) {
         return (long) cx << 32 | (cz & 0xFFFFFFFFL);
@@ -60,23 +66,19 @@ public final class Pilot {
         clear();
         for (long c : path) {
             flown.add(c);
-            mark(done, c, view + DONE_EXTRA);
+            mark(before, c, view);
         }
     }
 
     public void clear() {
         flown.clear();
-        near.clear();
         done.clear();
+        close.clear();
+        lastCourse = Float.NaN;
+        before.clear();
         recent.clear();
-        badLooks = 0;
-        cooldown = 0;
-        goingBack = null;
-        checked.clear();
-        checks = 0;
-        goodLooks = 0;
-        course = Float.NaN;
         ended = false;
+        nothingFor = 0;
     }
 
     private static void mark(Set<Long> set, long c, int radius) {
@@ -92,216 +94,176 @@ public final class Pilot {
         long c = id(cx, cz);
         if (!recent.isEmpty() && recent.peekLast() == c) return;
         flown.add(c);
-        mark(near, c, NEAR);
         recent.addLast(c);
         if (recent.size() > 8) {
             Long[] path = recent.toArray(new Long[0]);
-            mark(done, path[path.length - 9], 4);
+            mark(close, path[path.length - 9], 4);
         }
-        while (recent.size() > RECENT) mark(done, recent.pollFirst(), view + DONE_EXTRA);
+        while (recent.size() > RECENT) mark(done, recent.pollFirst(), view + 3);
     }
 
-    private boolean wasThere(int x, int z, int cx, int cz) {
-        long c = id(x, z);
-        if (done.contains(c)) return true;
-        return near.contains(c) && Math.max(Math.abs(x - cx), Math.abs(z - cz)) > NEAR;
+    /** Which way you've really been going, not just which way you look right now. */
+    private float course(int cx, int cz, float heading) {
+        if (recent.size() < 4) return heading;
+        Long[] path = recent.toArray(new Long[0]);
+        long old = path[Math.max(0, path.length - 8)];
+        int dx = cx - (int) (old >> 32);
+        int dz = cz - (int) old;
+        return dx * dx + dz * dz < 4 ? heading : yaw(dx, dz);
     }
 
-    private Way look(Chunks chunks, double x, double z, float yaw, int view) {
-        double dx = -Math.sin(Math.toRadians(yaw));
-        double dz = Math.cos(Math.toRadians(yaw));
-        int cx = (int) Math.floor(x / 16);
-        int cz = (int) Math.floor(z / 16);
-        double sum = 0;
-        double weights = 0;
-        int known = 0;
-        int trail = 0;
-        for (int d = 1; d <= view; d++) {
-            int tx = (int) Math.floor((x + dx * 16 * d) / 16);
-            int tz = (int) Math.floor((z + dz * 16 * d) / 16);
-            ChunkAge.Age age = chunks.at(tx, tz);
-            // Not sent yet says nothing. Counting it as bad is what made it turn away from chunks still loading.
-            if (age == null) continue;
-            double weight = 1 - d / (view * 2.0);
-            double value;
-            if (wasThere(tx, tz, cx, cz)) {
-                value = -1.5;
-            } else {
-                value = switch (age) {
-                    case BEFORE -> 1;
-                    case FIRST -> -0.7;
-                    case UNKNOWN -> 0.2;
-                };
-                if (age == ChunkAge.Age.BEFORE) trail++;
-            }
-            sum += value * weight;
-            weights += weight;
-            known++;
-        }
-        return new Way(weights == 0 ? 0 : sum / weights, known, trail);
+    private static float yaw(double dx, double dz) {
+        return (float) (Math.toDegrees(Math.atan2(dz, dx)) - 90);
     }
 
-    /** Returns the yaw to fly. Call it about twice a second. */
+    private static double apart(float a, float b) {
+        return Math.abs(((a - b) % 360 + 540) % 360 - 180);
+    }
+
+    /** Returns the yaw to fly. Call it a few times a second. */
     public float decide(Chunks chunks, double x, double z, float heading, int view) {
-        if (cooldown > 0) cooldown--;
         int cx = (int) Math.floor(x / 16);
         int cz = (int) Math.floor(z / 16);
-        if (goingBack != null) {
-            int tx = (int) (goingBack >> 32);
-            int tz = (int) (long) goingBack;
-            if (Math.max(Math.abs(tx - cx), Math.abs(tz - cz)) > 1) {
-                return (float) (Math.toDegrees(Math.atan2(tz - cz, tx - cx)) - 90);
-            }
-            // Back on the trail, so pick a way from here right away.
-            goingBack = null;
-            badLooks = 9;
-            cooldown = 0;
+        read(chunks, cx, cz);
+        measureEdges();
+        findWays();
+        float course = course(cx, cz, heading);
+        int goal = pick(cx, cz, course, done, 115);
+        if (goal >= 0) lastCourse = course;
+        // Lost it. The trail can still go on somewhere it only passed by, so look around more.
+        else if (!Float.isNaN(lastCourse)) goal = pick(cx, cz, lastCourse, close, 150);
+        if (goal < 0) {
+            // Could be chunks that are still on their way, so give it a moment before saying it's over.
+            if (++nothingFor > 12) ended = true;
+            return heading;
         }
-        Way ahead = look(chunks, x, z, heading, view);
-        if (ahead.known < 2) return heading;
-        if (ahead.mean >= GOOD && badLooks < 9) {
-            badLooks = 0;
-            if (goodLooks >= 4) course = heading;
-            // Following it fine for a while, so it can search again the next time it gets lost.
-            ended = false;
-            if (++goodLooks > 25) {
-                checks = 0;
-                checked.clear();
-            }
-            return heading + toMiddle(chunks, x, z, heading, view);
-        }
+        nothingFor = 0;
+        ended = false;
+        return aimAt(goal, x, z, cx, cz);
+    }
 
-        goodLooks = 0;
-        // Small corrections to stay on the trail.
-        float best = heading;
-        double bestValue = ahead.mean + 0.15;
-        double bestMean = ahead.mean;
-        for (int offset = -30; offset <= 30; offset += 10) {
-            Way way = look(chunks, x, z, heading + offset, view);
-            double value = way.mean - Math.abs(offset) * 0.008;
-            if (way.known >= 2 && value > bestValue) {
-                best = heading + offset;
-                bestValue = value;
-                bestMean = way.mean;
+    // ---------------------------------------------------------------- the map
+
+    private void read(Chunks chunks, int cx, int cz) {
+        for (int i = 0; i < raw.length; i++) {
+            ChunkAge.Age age = chunks.at(cx + i % SIDE - REACH, cz + i / SIDE - REACH);
+            raw[i] = age == null ? NOTHING : switch (age) {
+                case BEFORE -> LOADED;
+                case FIRST -> NEW;
+                case UNKNOWN -> UNSURE;
+            };
+        }
+        // One chunk that disagrees with everything around it is a mistake, and gaps get the answer of their neighbors.
+        for (int i = 0; i < raw.length; i++) {
+            map[i] = raw[i];
+            if (raw[i] == NOTHING) continue;
+            int loaded = 0;
+            int fresh = 0;
+            int px = i % SIDE;
+            int pz = i / SIDE;
+            for (int n = 0; n < 9; n++) {
+                int nx = px + n % 3 - 1;
+                int nz = pz + n / 3 - 1;
+                if (n == 4 || nx < 0 || nz < 0 || nx >= SIDE || nz >= SIDE) continue;
+                byte b = raw[nz * SIDE + nx];
+                if (b == LOADED) loaded++;
+                else if (b == NEW) fresh++;
             }
-        }
-        if (bestMean >= GOOD) {
-            badLooks = 0;
-            return best + toMiddle(chunks, x, z, best, view);
-        }
-        // The trail ends here. Make sure before turning, and don't make one big turn right after another.
-        if (++badLooks < 2 || cooldown > 0) return best;
-        float turn = heading;
-        double turnValue = GOOD;
-        for (int offset = -150; offset <= 150; offset += 10) {
-            Way way = look(chunks, x, z, heading + offset, view);
-            double value = way.mean - Math.abs(offset) * 0.002;
-            if (way.trail >= 3 && value > turnValue && !backwards(heading + offset)) {
-                turn = heading + offset;
-                turnValue = value;
+            if (raw[i] == UNSURE) {
+                if (loaded > fresh) map[i] = LOADED;
+                else if (fresh > loaded) map[i] = NEW;
+            } else if (raw[i] == LOADED ? fresh >= 5 && loaded <= 1 : loaded >= 5 && fresh <= 1) {
+                map[i] = raw[i] == LOADED ? NEW : LOADED;
             }
         }
-        if (turn != heading) {
-            badLooks = 0;
-            cooldown = 10;
-            return turn;
-        }
-        // Lost the trail. Go check the closest place where it went on out of sight.
-        goingBack = checks < MOST_CHECKS ? wentOn(chunks, cx, cz) : null;
-        if (goingBack != null) {
-            checks++;
-            checked.add(goingBack);
-            return (float) (Math.toDegrees(Math.atan2((int) (long) goingBack - cz, (int) (goingBack >> 32) - cx)) - 90);
-        }
-        ended = true;
-        // Everything loaded around here is done, so keep going until another trail shows up.
-        return bestMean < -0.9 ? away(chunks, x, z, heading, view) : heading;
     }
 
-    /**
-     * How much to turn to end up in the middle of the trail. Checks how far the loaded chunks go to each side at a
-     * few spots ahead, then aims between the edges.
-     */
-    private static float toMiddle(Chunks chunks, double x, double z, float yaw, int view) {
-        double dx = -Math.sin(Math.toRadians(yaw));
-        double dz = Math.cos(Math.toRadians(yaw));
-        double shift = 0;
-        int spots = 0;
-        int reach = Math.max(2, view - 2);
-        for (int d = 1; d <= reach; d++) {
-            double px = x + dx * 16 * d;
-            double pz = z + dz * 16 * d;
-            if (chunks.at((int) Math.floor(px / 16), (int) Math.floor(pz / 16)) != ChunkAge.Age.BEFORE) continue;
-            // Right of yaw is (-dz, dx).
-            double right = edge(chunks, px, pz, -dz, dx, view);
-            double left = edge(chunks, px, pz, dz, -dx, view);
-            boolean seesRight = right <= view;
-            boolean seesLeft = left <= view;
-            if (seesRight && seesLeft) shift += (right - left) / 2;
-            else if (seesRight) shift -= view + 1 - right;
-            else if (seesLeft) shift += view + 1 - left;
-            spots++;
-        }
-        if (spots == 0) return 0;
-        shift /= spots;
-        // Half a chunk off is close enough, and leaving it alone keeps the flight straight.
-        if (Math.abs(shift) < 0.5) return 0;
-        double angle = Math.toDegrees(Math.atan2(shift, reach));
-        return (float) Math.max(-30, Math.min(30, angle));
-    }
-
-    /** Chunks until the first new one to that side, in half steps. More than view means there's no edge in sight. */
-    private static double edge(Chunks chunks, double x, double z, double dx, double dz, int view) {
-        for (double d = 0.5; d <= view; d += 0.5) {
-            ChunkAge.Age age = chunks.at((int) Math.floor((x + dx * 16 * d) / 16), (int) Math.floor((z + dz * 16 * d) / 16));
-            if (age == ChunkAge.Age.FIRST) return d;
-            if (age == null) break;
-        }
-        return view + 1;
-    }
-
-    /** The closest loaded chunk with one next to it that the server never sent, so the trail could go on there. */
-    private Long wentOn(Chunks chunks, int cx, int cz) {
-        for (int ring = 2; ring <= SEARCH; ring++) {
-            for (int a = -ring; a <= ring; a++) {
-                for (int[] at : new int[][] {{a, -ring}, {a, ring}, {-ring, a}, {ring, a}}) {
-                    int x = cx + at[0];
-                    int z = cz + at[1];
-                    if (chunks.at(x, z) != ChunkAge.Age.BEFORE || wasChecked(x, z)) continue;
-                    // Not behind where the trail was going, or it would just fly home.
-                    if (!Float.isNaN(course) && -Math.sin(Math.toRadians(course)) * at[0]
-                            + Math.cos(Math.toRadians(course)) * at[1] < -8) continue;
-                    if (chunks.at(x + 1, z) == null || chunks.at(x - 1, z) == null || chunks.at(x, z + 1) == null
-                            || chunks.at(x, z - 1) == null) return id(x, z);
-                }
+    /** How far every spot is from the closest chunk that isn't part of the trail. */
+    private void measureEdges() {
+        for (int i = 0; i < map.length; i++) edge[i] = map[i] == NEW ? 0 : EDGE_CAP;
+        for (int pass = 0; pass < 2; pass++) {
+            for (int k = 0; k < map.length; k++) {
+                int i = pass == 0 ? k : map.length - 1 - k;
+                int px = i % SIDE;
+                int pz = i / SIDE;
+                int s = pass == 0 ? -1 : 1;
+                closer(i, px + s, pz, 1);
+                closer(i, px, pz + s, 1);
+                closer(i, px + s, pz + s, 1.41);
+                closer(i, px - s, pz + s, 1.41);
             }
         }
-        return null;
     }
 
-    private boolean backwards(float yaw) {
-        return !Float.isNaN(course) && Math.abs(((yaw - course) % 360 + 540) % 360 - 180) > 120;
+    private void closer(int i, int px, int pz, double step) {
+        if (px >= 0 && pz >= 0 && px < SIDE && pz < SIDE) edge[i] = Math.min(edge[i], edge[pz * SIDE + px] + step);
     }
 
-    private boolean wasChecked(int x, int z) {
-        for (long c : checked) if (Math.max(Math.abs((int) (c >> 32) - x), Math.abs((int) c - z)) < 5) return true;
-        return false;
+    /** The cheapest way from you to everywhere. Being near an edge costs more, and leaving the trail a lot more. */
+    private void findWays() {
+        Arrays.fill(cost, Double.MAX_VALUE);
+        Arrays.fill(from, -1);
+        int start = REACH * SIDE + REACH;
+        cost[start] = 0;
+        PriorityQueue<Step> open = new PriorityQueue<>((a, b) -> Double.compare(a.cost, b.cost));
+        open.add(new Step(start, 0));
+        while (!open.isEmpty()) {
+            Step s = open.poll();
+            if (s.cost > cost[s.cell]) continue;
+            int px = s.cell % SIDE;
+            int pz = s.cell / SIDE;
+            for (int n = 0; n < 9; n++) {
+                int nx = px + n % 3 - 1;
+                int nz = pz + n / 3 - 1;
+                if (n == 4 || nx < 0 || nz < 0 || nx >= SIDE || nz >= SIDE) continue;
+                int next = nz * SIDE + nx;
+                if (map[next] == NOTHING) continue;
+                double each = map[next] == NEW ? 9 : (map[next] == UNSURE ? 2 : 1) + 5 / Math.max(1, edge[next]);
+                double total = s.cost + each * (n % 2 == 0 ? 1.41 : 1);
+                if (total >= cost[next]) continue;
+                cost[next] = total;
+                from[next] = s.cell;
+                open.add(new Step(next, total));
+            }
+        }
     }
 
-    /** Straight ahead was already flown, so take the smallest turn that leads out of there. */
-    private float away(Chunks chunks, double x, double z, float heading, int view) {
-        float best = heading;
+    /** The best place where the trail goes on past what the server has sent. Less than 0 means there isn't one. */
+    private int pick(int cx, int cz, float course, Set<Long> skip, double mostTurn) {
+        int best = -1;
         double bestValue = -Double.MAX_VALUE;
-        for (int offset = -180; offset < 180; offset += 15) {
-            Way way = look(chunks, x, z, heading + offset, view);
-            double value = way.mean - Math.abs(offset) * 0.002;
-            if (way.known >= 2 && value > bestValue) {
-                best = heading + offset;
+        for (int i = 0; i < map.length; i++) {
+            if (map[i] != LOADED || cost[i] == Double.MAX_VALUE) continue;
+            int dx = i % SIDE - REACH;
+            int dz = i / SIDE - REACH;
+            double far = Math.sqrt(dx * dx + dz * dz);
+            if (far < 2 || !goesOn(i)) continue;
+            double turn = apart(yaw(dx, dz), course);
+            // Behind you is where you came from.
+            if (turn > mostTurn) continue;
+            long c = id(cx + dx, cz + dz);
+            if (close.contains(c) || skip.contains(c)) continue;
+            double value = -turn / 25 - cost[i] / far + Math.min(6, edge[i]) * 0.35 - (before.contains(c) ? 4 : 0);
+            if (value > bestValue) {
                 bestValue = value;
+                best = i;
             }
         }
-        badLooks = 0;
-        cooldown = 12;
         return best;
+    }
+
+    private boolean goesOn(int i) {
+        int px = i % SIDE;
+        int pz = i / SIDE;
+        if (px == 0 || pz == 0 || px == SIDE - 1 || pz == SIDE - 1) return true;
+        return map[i - 1] == NOTHING || map[i + 1] == NOTHING || map[i - SIDE] == NOTHING || map[i + SIDE] == NOTHING;
+    }
+
+    private float aimAt(int goal, double x, double z, int cx, int cz) {
+        int spot = goal;
+        // Walk back along the way until it's close enough to aim at.
+        while (from[spot] >= 0 && Math.hypot(spot % SIDE - REACH, spot / SIDE - REACH) > AIM) spot = from[spot];
+        if (spot == REACH * SIDE + REACH) spot = goal;
+        return yaw((cx + spot % SIDE - REACH) * 16 + 8 - x, (cz + spot / SIDE - REACH) * 16 + 8 - z);
     }
 }

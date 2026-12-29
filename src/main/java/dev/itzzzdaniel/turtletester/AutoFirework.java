@@ -19,6 +19,7 @@ import net.minecraft.world.phys.Vec3;
 public final class AutoFirework extends Module {
     private static final int OFFHAND = 40;
     private static final int DECIDE_EVERY = 5;
+    private static final int LONGEST_WAIT = 40;
 
     private final Slider wait = slider("Wait longer (ticks)", 0, 0, 40, 1);
     private final Slider refill = toggle("Refill from inventory", true);
@@ -51,6 +52,8 @@ public final class AutoFirework extends Module {
     private long lastFrame;
     private boolean steering;
     private int sinceDecision;
+    /** Ticks without a rocket because the chunks ahead aren't here yet. */
+    private int waiting;
 
     AutoFirework() {
         super("Auto Firework", Category.MISC, "Uses the next rocket right when the last boost ends.");
@@ -85,6 +88,7 @@ public final class AutoFirework extends Module {
         endedFor = 0;
         steering = false;
         out = false;
+        waiting = 0;
         sinceWarning = 1000;
     }
 
@@ -113,7 +117,8 @@ public final class AutoFirework extends Module {
         }
         if (endedFor++ < wait.asInt()) return;
         // Going faster than chunks can load just gets you pulled back.
-        if (follow.on() && !loadedAhead(mc)) return;
+        if (follow.on() && !loadedAhead(mc) && ++waiting < LONGEST_WAIT) return;
+        waiting = 0;
         fire(mc);
     }
 
@@ -228,8 +233,8 @@ public final class AutoFirework extends Module {
 
     private boolean loadedAhead(Minecraft mc) {
         Vec3 way = Vec3.directionFromRotation(0, mc.player.getYRot());
-        for (int d = 16; d <= 48; d += 16) {
-            if (!mc.level.hasChunk(Mth.floor(mc.player.getX() + way.x * d) >> 4,
+        for (int d = 16; d <= 32; d += 16) {
+            if (!ChunkAge.sent(mc.level, Mth.floor(mc.player.getX() + way.x * d) >> 4,
                     Mth.floor(mc.player.getZ() + way.z * d) >> 4)) return false;
         }
         return true;
@@ -275,13 +280,13 @@ public final class AutoFirework extends Module {
         }
         if (++sinceSave >= 1200) savePath();
 
-        if (out) {
-            // No rockets left, so glide down gently instead of climbing and stalling.
+        if (out || waiting > 0) {
+            // No rocket right now, so glide down gently instead of climbing and stalling.
             pitch = 5;
         } else {
             pitch = Mth.clamp((float) ((mc.player.getY() - height.value) * 0.6), -35, 12);
-            if (wallAhead(mc)) pitch = -50;
         }
+        if (!out && wallAhead(mc)) pitch = -50;
     }
 
     /** Runs every frame, so the view turns as smoothly as it does with a mouse. */
