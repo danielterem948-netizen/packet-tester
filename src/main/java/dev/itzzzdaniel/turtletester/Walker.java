@@ -70,7 +70,6 @@ final class Walker {
         s.buildInLayers.value = layers;
         s.smoothLook.value = smooth;
         s.okIfWater.value = false;
-        s.farmWaitForGrowth.value = true;
         s.buildIgnoreProperties.value = new ArrayList<>(IGNORED);
     }
 
