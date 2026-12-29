@@ -73,6 +73,7 @@ public class TurtleTester implements ClientModInitializer {
     }
 
     private static void tick(Minecraft mc) {
+        Walker.lock();
         if (keepOnTop > 0) {
             keepOnTop--;
             // Some launchers watch the keyboard themselves and open their menu anyway. Put ours back on top.
@@ -141,17 +142,8 @@ public class TurtleTester implements ClientModInitializer {
     /** The left side: was this chunk loaded before, and who has been found. */
     private static void side(GuiGraphics g, Minecraft mc) {
         int y = 4;
-        if (Modules.COORDS.active()) {
-            List<String> lines = Modules.COORDS.lines();
-            int w = 0;
-            for (String line : lines) w = Math.max(w, mc.font.width(line));
-            int h = lines.size() * 11 + 4;
-            MenuScreen.round(g, 4, y, 4 + w + 12, y + h, PANEL);
-            for (int i = 0; i < lines.size(); i++) {
-                g.drawString(mc.font, lines.get(i), 10, y + 4 + i * 11, i == 0 ? TEXT : DIM, false);
-            }
-            y += h + 4;
-        }
+        if (Modules.COORDS.active()) y = list(g, mc, y, Modules.COORDS.lines());
+        if (Modules.AUTO_BUILD.active()) y = list(g, mc, y, Modules.AUTO_BUILD.lines());
         if (Modules.CHUNK_LOADED.active()) {
             // The camera's chunk, so this follows you around in freecam.
             BlockPos camera = mc.gameRenderer.getMainCamera().blockPosition();
@@ -197,6 +189,18 @@ public class TurtleTester implements ClientModInitializer {
             y += 29;
         }
         if (found.size() > 8) g.drawString(mc.font, "+" + (found.size() - 8) + " more", 8, y, DIM, true);
+    }
+
+    /** A box with lines of text. Returns where the next thing goes. */
+    private static int list(GuiGraphics g, Minecraft mc, int y, List<String> lines) {
+        int w = 0;
+        for (String line : lines) w = Math.max(w, mc.font.width(line));
+        int h = lines.size() * 11 + 4;
+        MenuScreen.round(g, 4, y, 4 + w + 12, y + h, PANEL);
+        for (int i = 0; i < lines.size(); i++) {
+            g.drawString(mc.font, lines.get(i), 10, y + 4 + i * 11, i == 0 ? TEXT : DIM, false);
+        }
+        return y + h + 4;
     }
 
     private static void card(GuiGraphics g, Minecraft mc, PlayerFinder.Found f, int y) {
