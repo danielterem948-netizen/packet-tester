@@ -12,6 +12,8 @@ import java.util.Map;
 import java.util.Set;
 import java.util.function.Predicate;
 import net.fabricmc.loader.api.FabricLoader;
+import com.mojang.blaze3d.platform.InputConstants;
+import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
@@ -36,12 +38,17 @@ import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
 import net.minecraft.world.phys.shapes.VoxelShape;
+import org.lwjgl.glfw.GLFW;
 
 /**
  * Builds schematics and farms, and runs the farms. It never keeps a list of what it did. It looks at the world every
  * time and does the next thing that's missing, so you can stop it, log off or break something and it still works.
  */
 public final class AutoBuild extends Module {
+    static final String LITEMATICA = "litematica placement";
+    private static final int PREVIEW = 2400;
+    private static final List<Integer> KEYS = List.of(GLFW.GLFW_KEY_ENTER, GLFW.GLFW_KEY_UP, GLFW.GLFW_KEY_DOWN,
+            GLFW.GLFW_KEY_LEFT, GLFW.GLFW_KEY_RIGHT, GLFW.GLFW_KEY_PAGE_UP, GLFW.GLFW_KEY_PAGE_DOWN);
     private static final double EYES = 1.62;
     private static final int COLLECT_AFTER = 3;
     private static final Vec3[] SPOTS_ON_FACE = {
@@ -63,6 +70,9 @@ public final class AutoBuild extends Module {
     private String place = "";
     private String problem = "";
     private int previewTicks;
+    /** The outline follows your crosshair until you click. */
+    private boolean aiming;
+    private final Set<Integer> held = new HashSet<>();
 
     private boolean shellDone;
     private int shellTries;
@@ -130,9 +140,12 @@ public final class AutoBuild extends Module {
 
     void pick(String wanted) {
         setEnabled(false);
+        aiming = false;
         turns = 0;
         choose(wanted);
-        if (plan != null) putHere();
+        if (plan == null) return;
+        if (fromLitematica()) Store.save();
+        else putHere();
     }
 
     private void choose(String wanted) {
@@ -142,6 +155,14 @@ public final class AutoBuild extends Module {
         try {
             if (wanted.equals("pickles")) plan = BuildPlan.pickleFarm();
             else if (wanted.equals("crops")) plan = BuildPlan.cropField();
+            else if (wanted.equals(LITEMATICA)) {
+                GhostBlocks.Placed ghost = GhostBlocks.read();
+                plan = ghost.plan();
+                corner = ghost.corner();
+                turns = 0;
+                place = Guard.place();
+                previewTicks = PREVIEW;
+            }
             else if (!wanted.isEmpty()) {
                 if (!Walker.works()) throw new IOException("Baritone didn't load");
                 // Only the name, so a saved setting can't point outside the folder.
@@ -155,27 +176,116 @@ public final class AutoBuild extends Module {
         reset();
     }
 
+    /** Litematica decides where this one goes, so it has to be moved there. */
+    boolean fromLitematica() {
+        return choice.equals(LITEMATICA);
+    }
+
+    // ----------------------------------------------------------------- moving
+
+    /** Closes the menu and lets you aim the outline. */
+    void startAiming() {
+        if (plan == null || fromLitematica()) return;
+        setEnabled(false);
+        aiming = true;
+        previewTicks = PREVIEW;
+        place = Guard.place();
+        Minecraft.getInstance().setScreen(null);
+    }
+
+    boolean moving() {
+        return !isEnabled() && plan != null && corner != null && previewTicks > 0 && place.equals(Guard.place());
+    }
+
+    /** Runs before the game looks at your clicks, so placing the outline doesn't hit or place a block. */
+    void beforeClicks(Minecraft mc) {
+        if (!aiming) return;
+        if (mc.screen != null || !moving()) {
+            aiming = false;
+            return;
+        }
+        previewTicks = PREVIEW;
+        follow(mc);
+        if (took(mc.options.keyUse)) turn();
+        if (took(mc.options.keyAttack)) {
+            aiming = false;
+            reset();
+            Store.save();
+        }
+    }
+
+    private static boolean took(KeyMapping key) {
+        boolean clicked = false;
+        while (key.consumeClick()) clicked = true;
+        key.setDown(false);
+        return clicked;
+    }
+
+    private int down() {
+        return plan.farm == BuildPlan.Farm.CROPS ? 2 : plan.farm == BuildPlan.Farm.PICKLE ? 1 : 0;
+    }
+
+    /** Puts the middle of it on the block you look at. */
+    private void follow(Minecraft mc) {
+        if (!(mc.player.pick(80, 1, false) instanceof BlockHitResult hit) || hit.getType() != HitResult.Type.BLOCK) return;
+        BlockPos spot = hit.getBlockPos().relative(hit.getDirection());
+        corner = spot.offset(-plan.width / 2, -down(), -plan.length / 2);
+    }
+
+    /** Arrow keys and page up/down, seen from where you look. Enter starts it. */
+    private void keys(Minecraft mc) {
+        if (mc.screen != null || aiming || !moving()) {
+            // Counts as held already, so the Enter that sends a chat message doesn't start building.
+            held.addAll(KEYS);
+            return;
+        }
+        if (pressed(mc, GLFW.GLFW_KEY_ENTER)) {
+            setEnabled(true);
+            return;
+        }
+        if (fromLitematica()) return;
+        Direction ahead = mc.player.getDirection();
+        if (pressed(mc, GLFW.GLFW_KEY_UP)) nudge(ahead);
+        if (pressed(mc, GLFW.GLFW_KEY_DOWN)) nudge(ahead.getOpposite());
+        if (pressed(mc, GLFW.GLFW_KEY_LEFT)) nudge(ahead.getCounterClockWise());
+        if (pressed(mc, GLFW.GLFW_KEY_RIGHT)) nudge(ahead.getClockWise());
+        if (pressed(mc, GLFW.GLFW_KEY_PAGE_UP)) nudge(Direction.UP);
+        if (pressed(mc, GLFW.GLFW_KEY_PAGE_DOWN)) nudge(Direction.DOWN);
+    }
+
+    private boolean pressed(Minecraft mc, int key) {
+        if (InputConstants.isKeyDown(mc.getWindow(), key)) return held.add(key);
+        held.remove(key);
+        return false;
+    }
+
+    private void nudge(Direction way) {
+        corner = corner.relative(way);
+        previewTicks = PREVIEW;
+        reset();
+        Store.save();
+    }
+
     /** A little in front of you, with the floor level with the ground you're standing on. */
     void putHere() {
         Minecraft mc = Minecraft.getInstance();
-        if (plan == null || mc.player == null) return;
+        if (plan == null || mc.player == null || fromLitematica()) return;
         Direction d = mc.player.getDirection();
         BlockPos feet = mc.player.blockPosition();
-        int down = plan.farm == BuildPlan.Farm.CROPS ? 2 : plan.farm == BuildPlan.Farm.PICKLE ? 1 : 0;
         int x = d.getStepX() > 0 ? 2 : d.getStepX() < 0 ? -1 - plan.width : -plan.width / 2;
         int z = d.getStepZ() > 0 ? 2 : d.getStepZ() < 0 ? -1 - plan.length : -plan.length / 2;
-        corner = feet.offset(x, -down, z);
+        corner = feet.offset(x, -down(), z);
         place = Guard.place();
-        previewTicks = 1200;
+        previewTicks = PREVIEW;
         reset();
         Store.save();
     }
 
     void turn() {
-        if (plan == null) return;
+        if (plan == null || fromLitematica()) return;
         turns = (turns + 1) % 4;
         plan = plan.turned();
-        previewTicks = 1200;
+        previewTicks = PREVIEW;
         reset();
         Store.save();
     }
@@ -232,6 +342,7 @@ public final class AutoBuild extends Module {
     }
 
     static String title(String choice) {
+        if (choice.equals(LITEMATICA)) return "My Litematica placement";
         return choice.equals("pickles") ? "Sea pickle farm" : choice.equals("crops") ? "Crop field" : choice;
     }
 
@@ -246,7 +357,9 @@ public final class AutoBuild extends Module {
 
     @Override
     protected void onEnable() {
-        if (plan == null && !choice.isEmpty()) choose(choice);
+        aiming = false;
+        // Litematica's is read again every time, in case you moved it.
+        if (fromLitematica() || plan == null && !choice.isEmpty()) choose(choice);
         reset();
         if (!Walker.works()) status = "Baritone didn't load, so this can't walk";
         else if (plan == null) status = problem.isEmpty() ? "Pick what to build in its settings" : problem;
@@ -265,6 +378,18 @@ public final class AutoBuild extends Module {
 
     List<String> lines() {
         List<String> all = new ArrayList<>();
+        if (!isEnabled()) {
+            all.add(plan.name);
+            if (aiming) {
+                all.add("Left click: put it here");
+                all.add("Right click: turn it");
+            } else {
+                if (fromLitematica()) all.add("Move it in Litematica");
+                else all.add("Arrow keys, Page Up/Down: move it");
+                all.add("Enter: start building");
+            }
+            return all;
+        }
         all.add(plan == null ? "Auto Build" : plan.name + "  " + percent + "%");
         all.add(status);
         for (int i = 0; i < Math.min(5, missing.size()); i++) all.add(missing.get(i));
@@ -296,6 +421,7 @@ public final class AutoBuild extends Module {
     /** Counts down the preview even while it's off. */
     void tickPreview() {
         if (previewTicks > 0) previewTicks--;
+        if (Guard.allowedHere()) keys(Minecraft.getInstance());
     }
 
     // ---------------------------------------------------------------- the brain

@@ -34,6 +34,7 @@ public class BuildScreen extends Screen {
         x = (this.width - w) / 2;
         y = (this.height - h) / 2;
         choices.clear();
+        if (GhostBlocks.installed()) choices.add(AutoBuild.LITEMATICA);
         choices.add("pickles");
         choices.add("crops");
         choices.addAll(AutoBuild.files());
@@ -92,16 +93,18 @@ public class BuildScreen extends Screen {
             boolean on = c.equals(build.choice());
             boolean hover = inList && over(mouseX, mouseY, x + 8, ry, lw, ROW - 1);
             g.fill(x + 8, ry, x + 8 + lw, ry + ROW - 1, on ? 0xFF17382F : hover ? 0xFF1E2735 : TurtleTester.CARD);
-            ItemStack icon = (c.equals("pickles") ? Items.SEA_PICKLE : c.equals("crops") ? Items.WHEAT : Items.PAPER)
+            ItemStack icon = (c.equals("pickles") ? Items.SEA_PICKLE : c.equals("crops") ? Items.WHEAT
+                    : c.equals(AutoBuild.LITEMATICA) ? Items.STICK : Items.PAPER)
                     .getDefaultInstance();
             g.renderItem(icon, x + 11, ry + 1);
             g.drawString(this.font, this.font.plainSubstrByWidth(AutoBuild.title(c), lw - 28), x + 32, ry + 6,
                     on ? TurtleTester.GREEN : TurtleTester.TEXT, false);
         }
         g.disableScissor();
-        if (choices.size() == 2) {
-            g.drawString(this.font, "Put schematics in", x + 12, top() + 2 * ROW + 8, TurtleTester.DIM, false);
-            g.drawString(this.font, ".minecraft/schematics", x + 12, top() + 2 * ROW + 19, TurtleTester.DIM, false);
+        int own = GhostBlocks.installed() ? 3 : 2;
+        if (choices.size() == own) {
+            g.drawString(this.font, "Put schematics in", x + 12, top() + own * ROW + 8, TurtleTester.DIM, false);
+            g.drawString(this.font, ".minecraft/schematics", x + 12, top() + own * ROW + 19, TurtleTester.DIM, false);
         }
 
         int rx = x + 16 + lw;
@@ -115,7 +118,7 @@ public class BuildScreen extends Screen {
                     build.problem().isEmpty() ? TurtleTester.DIM : TurtleTester.RED, false);
         }
 
-        String[] names = {"Put it here", "Turn it", build.isEnabled() ? "Stop" : "Start"};
+        String[] names = {build.fromLitematica() ? "Uses your spot" : "Place it", build.fromLitematica() ? "-" : "Turn it", build.isEnabled() ? "Stop" : "Start"};
         for (int i = 0; i < 3; i++) button(g, i, names[i], mouseX, mouseY);
     }
 
@@ -150,7 +153,7 @@ public class BuildScreen extends Screen {
         }
         for (int i = 0; i < 3; i++) {
             if (!over(mx, my, buttonX(i), bottom() + 6, buttonWidth(), 16)) continue;
-            if (i == 0) build.putHere();
+            if (i == 0) build.startAiming();
             else if (i == 1) build.turn();
             else {
                 boolean start = !build.isEnabled();

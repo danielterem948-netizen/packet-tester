@@ -45,6 +45,9 @@ public class TurtleTester implements ClientModInitializer {
         // Minecraft's options aren't ready yet at this point, so the modules load once the game has started.
         ClientLifecycleEvents.CLIENT_STARTED.register(mc -> Store.load());
         ClientTickEvents.END_CLIENT_TICK.register(TurtleTester::tick);
+        ClientTickEvents.START_CLIENT_TICK.register(mc -> {
+            if (Guard.allowedHere()) Modules.AUTO_BUILD.beforeClicks(mc);
+        });
         ClientPlayConnectionEvents.JOIN.register((handler, sender, mc) -> justJoined = true);
         ClientPlayConnectionEvents.DISCONNECT.register((handler, mc) -> mc.execute(Modules::allOff));
         ClientChunkEvents.CHUNK_LOAD.register((level, chunk) -> {
@@ -143,7 +146,7 @@ public class TurtleTester implements ClientModInitializer {
     private static void side(GuiGraphics g, Minecraft mc) {
         int y = 4;
         if (Modules.COORDS.active()) y = list(g, mc, y, Modules.COORDS.lines());
-        if (Modules.AUTO_BUILD.active()) y = list(g, mc, y, Modules.AUTO_BUILD.lines());
+        if (Modules.AUTO_BUILD.active() || Modules.AUTO_BUILD.moving()) y = list(g, mc, y, Modules.AUTO_BUILD.lines());
         if (Modules.CHUNK_LOADED.active()) {
             // The camera's chunk, so this follows you around in freecam.
             BlockPos camera = mc.gameRenderer.getMainCamera().blockPosition();

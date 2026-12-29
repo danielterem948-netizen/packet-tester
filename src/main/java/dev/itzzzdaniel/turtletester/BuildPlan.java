@@ -139,6 +139,7 @@ public final class BuildPlan {
             return s.is(Blocks.WATER) && s.getFluidState().isSource() ? WATER : new Cell(Kind.ANY, s);
         }
         if (s.is(Blocks.BUBBLE_COLUMN)) return WATER;
+        if (s.is(Blocks.STRUCTURE_VOID)) return new Cell(Kind.ANY, s);
         if (s.is(BlockTags.CORAL_BLOCKS)) return new Cell(Kind.WET, s);
         boolean inWater = s.getFluidState().is(FluidTags.WATER) && s.getFluidState().isSource();
         if (inWater && !s.isCollisionShapeFullBlock(EmptyBlockGetter.INSTANCE, BlockPos.ZERO)
