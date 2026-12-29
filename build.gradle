@@ -26,6 +26,15 @@ dependencies {
     include 'maven.modrinth:VdINCTcD:uJ26azBY'
 }
 
+// Auto Build was removed. This skips its old files if they're still in the repo.
+sourceSets {
+    main {
+        java {
+            exclude '**/AutoBuild.java', '**/BuildPlan.java', '**/BuildScreen.java', '**/Walker.java', '**/GhostBlocks.java'
+        }
+    }
+}
+
 tasks.withType(JavaCompile).configureEach {
     it.options.release = 21
     it.options.encoding = 'UTF-8'
